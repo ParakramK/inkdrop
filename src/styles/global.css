@@ -26,11 +26,16 @@ body {
 .shell {
   display: grid;
   align-content: center;
-  gap: 0.75rem;
-  max-width: 44rem;
+  gap: 2rem;
+  max-width: 48rem;
   min-height: 100vh;
   margin: 0 auto;
-  padding: 2rem;
+  padding: 3rem 1.5rem;
+}
+
+.masthead {
+  display: grid;
+  gap: 0.75rem;
 }
 
 .wordmark {
@@ -56,6 +61,110 @@ h1 {
   color: #5d6475;
 }
 
+.publisher {
+  display: grid;
+  gap: 1.25rem;
+  padding: 1.5rem;
+  border: 1px solid #ddd8cc;
+  border-radius: 0.875rem;
+  background: #fffdf9;
+  box-shadow: 0 18px 40px -32px rgb(29 36 51 / 45%);
+}
+
+.field {
+  display: grid;
+  gap: 0.4rem;
+}
+
+label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.optional,
+.required {
+  margin-left: 0.25rem;
+  color: #6a7181;
+  font-weight: 400;
+}
+
+input,
+textarea {
+  width: 100%;
+  border: 1px solid #cbc6ba;
+  border-radius: 0.5rem;
+  color: inherit;
+  background: #fff;
+  font: inherit;
+}
+
+input {
+  padding: 0.65rem 0.75rem;
+}
+
+textarea {
+  min-height: 16rem;
+  padding: 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  outline: 2px solid #5b5bd6;
+  outline-offset: 2px;
+}
+
+.form-error {
+  margin: 0;
+  color: #a23232;
+  font-size: 0.9rem;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.hint {
+  margin: 0;
+  color: #6a7181;
+  font-size: 0.8rem;
+}
+
+button {
+  flex: none;
+  padding: 0.65rem 1.25rem;
+  border: 1px solid #4d4dc7;
+  border-radius: 0.5rem;
+  color: #fff;
+  background: #4d4dc7;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #4242b2;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+@media (max-width: 36rem) {
+  .actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     color: #e8eaf1;
@@ -66,7 +175,35 @@ h1 {
     color: #a5a7ff;
   }
 
-  .subtitle {
+  .subtitle,
+  .optional,
+  .required,
+  .hint {
     color: #9da3b4;
+  }
+
+  .publisher {
+    border-color: #2c3342;
+    background: #191d26;
+    box-shadow: none;
+  }
+
+  input,
+  textarea {
+    border-color: #3a4252;
+    background: #12141a;
+  }
+
+  .form-error {
+    color: #ff9f9f;
+  }
+
+  button {
+    border-color: #8183ff;
+    background: #5b5bd6;
+  }
+
+  button:hover {
+    background: #6d6de0;
   }
 }

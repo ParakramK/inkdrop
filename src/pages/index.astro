@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css';
+import { MAX_MARKDOWN_BYTES } from '../shared/limits';
 ---
 
 <!doctype html>
@@ -12,9 +13,149 @@ import '../styles/global.css';
   </head>
   <body>
     <main class="shell">
-      <p class="wordmark">inkdrop</p>
-      <h1>A calm place to publish Markdown.</h1>
-      <p class="subtitle">Project foundation is ready.</p>
+      <header class="masthead">
+        <p class="wordmark">inkdrop</p>
+        <h1>A calm place to publish Markdown.</h1>
+        <p class="subtitle">Write something, publish it, share the link. No account needed.</p>
+      </header>
+
+      <form id="publish-form" class="publisher" novalidate>
+        <div class="field">
+          <label for="title">
+            Title <span class="optional">optional</span>
+          </label>
+          <input
+            id="title"
+            name="title"
+            type="text"
+            placeholder="Untitled"
+            autocomplete="off"
+            aria-describedby="form-error"
+          />
+        </div>
+
+        <div class="field">
+          <label for="markdown">
+            Markdown <span class="required">required</span>
+          </label>
+          <textarea
+            id="markdown"
+            name="markdown"
+            rows="14"
+            maxlength={MAX_MARKDOWN_BYTES}
+            placeholder="Start writing…"
+            aria-describedby="form-error"
+            required
+          ></textarea>
+        </div>
+
+        <p id="form-error" class="form-error" role="alert" hidden></p>
+
+        <div class="actions">
+          <p class="hint">Published pages are visible to anyone with the link.</p>
+          <button id="publish-button" type="submit">
+            Publish
+          </button>
+        </div>
+        <noscript>
+          <p class="hint">Publishing requires JavaScript.</p>
+        </noscript>
+      </form>
     </main>
+
+    <script>
+      import { MAX_MARKDOWN_BYTES, MAX_TITLE_LENGTH } from '../shared/limits';
+
+      const form = document.querySelector<HTMLFormElement>('#publish-form');
+      const titleInput = document.querySelector<HTMLInputElement>('#title');
+      const markdownInput = document.querySelector<HTMLTextAreaElement>('#markdown');
+      const errorElement = document.querySelector<HTMLParagraphElement>('#form-error');
+      const submitButton = document.querySelector<HTMLButtonElement>('#publish-button');
+
+      if (!form || !titleInput || !markdownInput || !errorElement || !submitButton) {
+        throw new Error('Publish form is missing elements');
+      }
+
+      function showError(message: string) {
+        errorElement!.textContent = message;
+        errorElement!.hidden = false;
+      }
+
+      titleInput.addEventListener('input', () => {
+        titleInput.removeAttribute('aria-invalid');
+      });
+
+      markdownInput.addEventListener('input', () => {
+        markdownInput.removeAttribute('aria-invalid');
+      });
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        errorElement!.hidden = true;
+
+        const title = titleInput!.value;
+        const markdown = markdownInput!.value;
+
+        if ([...title.trim()].length > MAX_TITLE_LENGTH) {
+          titleInput!.setAttribute('aria-invalid', 'true');
+          showError(`Title must be at most ${MAX_TITLE_LENGTH} characters.`);
+          titleInput!.focus();
+          return;
+        }
+        if (!markdown.trim()) {
+          markdownInput!.setAttribute('aria-invalid', 'true');
+          showError('Write some Markdown before publishing.');
+          markdownInput!.focus();
+          return;
+        }
+        if (new TextEncoder().encode(markdown).length > MAX_MARKDOWN_BYTES) {
+          markdownInput!.setAttribute('aria-invalid', 'true');
+          showError('Your page is too long. Shorten it and try again.');
+          markdownInput!.focus();
+          return;
+        }
+
+        submitButton!.disabled = true;
+        submitButton!.textContent = 'Publishing…';
+
+        try {
+          const response = await fetch('/api/pages', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title, markdown }),
+          });
+          const payload: unknown = await response.json().catch(() => null);
+
+          if (!response.ok) {
+            const message =
+              typeof payload === 'object' &&
+              payload !== null &&
+              'error' in payload &&
+              typeof payload.error === 'string'
+                ? payload.error
+                : 'Could not publish your page. Please try again.';
+            showError(message);
+            return;
+          }
+
+          if (
+            typeof payload !== 'object' ||
+            payload === null ||
+            !('url' in payload) ||
+            typeof payload.url !== 'string'
+          ) {
+            showError('Got an unexpected response from inkdrop. Please try again.');
+            return;
+          }
+
+          window.location.assign(payload.url);
+        } catch {
+          showError('Could not reach inkdrop. Check your connection and try again.');
+        } finally {
+          submitButton!.disabled = false;
+          submitButton!.textContent = 'Publish';
+        }
+      });
+    </script>
   </body>
 </html>

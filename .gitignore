@@ -6,6 +6,7 @@ dist/
 coverage/
 
 # Local data and environment
+data/
 *.db
 *.db-*
 .env
