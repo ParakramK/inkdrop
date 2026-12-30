@@ -12,17 +12,27 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
     <title>inkdrop</title>
   </head>
   <body>
-    <main class="shell">
-      <header class="masthead">
-        <p class="wordmark">inkdrop</p>
-        <h1>A calm place to publish Markdown.</h1>
-        <p class="subtitle">Write something, publish it, share the link. No account needed.</p>
+    <main class="mx-auto grid min-h-screen max-w-3xl content-center gap-8 px-6 py-12">
+      <header class="grid gap-3">
+        <p class="m-0 text-sm leading-normal font-bold tracking-[0.12em] text-brand-text uppercase">
+          inkdrop
+        </p>
+        <h1 class="m-0 font-serif text-[clamp(2.25rem,6vw,4rem)] leading-[1.08] font-medium tracking-[-0.03em]">
+          A calm place to publish Markdown.
+        </h1>
+        <p class="m-0 text-muted">
+          Write something, publish it, share the link. No account needed.
+        </p>
       </header>
 
-      <form id="publish-form" class="publisher" novalidate>
-        <div class="field">
-          <label for="title">
-            Title <span class="optional">optional</span>
+      <form
+        id="publish-form"
+        class="grid gap-5 rounded-[0.875rem] border border-line bg-card p-6 shadow-card"
+        novalidate
+      >
+        <div class="grid gap-[0.4rem]">
+          <label for="title" class="text-sm leading-normal font-semibold">
+            Title <span class="ml-1 font-normal text-subtle">optional</span>
           </label>
           <input
             id="title"
@@ -31,12 +41,13 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
             placeholder="Untitled"
             autocomplete="off"
             aria-describedby="form-error"
+            class="w-full rounded-lg border border-field-line bg-field px-3 py-[0.65rem] text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
           />
         </div>
 
-        <div class="field">
-          <label for="markdown">
-            Markdown <span class="required">required</span>
+        <div class="grid gap-[0.4rem]">
+          <label for="markdown" class="text-sm leading-normal font-semibold">
+            Markdown <span class="ml-1 font-normal text-subtle">required</span>
           </label>
           <textarea
             id="markdown"
@@ -46,19 +57,26 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
             placeholder="Start writing…"
             aria-describedby="form-error"
             required
+            class="min-h-64 w-full resize-y rounded-lg border border-field-line bg-field p-3 font-mono text-[0.9rem] leading-[1.6] text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
           ></textarea>
         </div>
 
-        <p id="form-error" class="form-error" role="alert" hidden></p>
+        <p id="form-error" class="m-0 text-[0.9rem] text-error" role="alert" hidden></p>
 
-        <div class="actions">
-          <p class="hint">Published pages are visible to anyone with the link.</p>
-          <button id="publish-button" type="submit">
+        <div class="flex items-center justify-between gap-4 [@media(max-width:36rem)]:flex-col [@media(max-width:36rem)]:items-stretch">
+          <p class="m-0 text-[0.8rem] text-subtle">
+            Published pages are visible to anyone with the link.
+          </p>
+          <button
+            id="publish-button"
+            type="submit"
+            class="flex-none cursor-pointer rounded-lg border border-brand-border bg-brand-bg px-5 py-[0.65rem] font-semibold text-white hover:bg-brand-bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-wait disabled:opacity-70"
+          >
             Publish
           </button>
         </div>
         <noscript>
-          <p class="hint">Publishing requires JavaScript.</p>
+          <p class="m-0 text-[0.8rem] text-subtle">Publishing requires JavaScript.</p>
         </noscript>
       </form>
     </main>

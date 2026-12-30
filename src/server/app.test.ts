@@ -55,6 +55,9 @@ describe('GET /api/health', () => {
     expect(response.headers.get('content-security-policy')).toContain(
       "script-src 'self' 'unsafe-inline'",
     );
+    expect(response.headers.get('content-security-policy')).toContain(
+      "style-src 'self' 'unsafe-inline'",
+    );
     expect(response.headers.get('permissions-policy')).toContain('camera=()');
   });
 

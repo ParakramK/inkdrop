@@ -27,6 +27,10 @@ both the API listener and the dev proxy.
 
 Local development stores pages in SQLite at `data/inkdrop.db` (override with `DATABASE_PATH`).
 
+The Astro UI is styled with Tailwind CSS v4 through `@tailwindcss/vite`. Theme tokens for the
+landing page live in `src/styles/global.css`; use Tailwind utility classes in Astro markup. The
+standalone public page template keeps its own inline styles.
+
 ## Publishing
 
 Open the web UI, write Markdown, and select **Publish** to get a public link at `/p/:slug`.

@@ -87,7 +87,7 @@ export function createApp({
         // Astro inlines the landing page's module script when it is small.
         scriptSrc: ["'self'", "'unsafe-inline'"],
         scriptSrcAttr: ["'none'"],
-        // Astro and the public page template inline their styles.
+        // The landing page loads an external stylesheet; the public page template inlines its styles.
         styleSrc: ["'self'", "'unsafe-inline'"],
       },
       permissionsPolicy: {
