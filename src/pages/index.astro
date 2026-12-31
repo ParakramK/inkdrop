@@ -79,6 +79,47 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
           <p class="m-0 text-[0.8rem] text-subtle">Publishing requires JavaScript.</p>
         </noscript>
       </form>
+
+      <section
+        id="published"
+        class="grid gap-4 rounded-[0.875rem] border border-line bg-card p-6 shadow-card"
+        aria-labelledby="published-heading"
+        hidden
+      >
+        <div class="grid gap-1">
+          <h2 id="published-heading" class="m-0 font-serif text-2xl font-medium" tabindex="-1">
+            Page published
+          </h2>
+          <p class="m-0 text-sm leading-normal text-muted">
+            Save these codes now. They are shown only once.
+          </p>
+        </div>
+        <p class="m-0 text-sm leading-normal">
+          <a
+            id="published-link"
+            class="font-mono break-all text-brand-text underline underline-offset-2"
+            href="/"
+          ></a>
+        </p>
+        <dl class="grid gap-3">
+          <div class="grid gap-1">
+            <dt class="text-sm leading-normal font-semibold">
+              Edit code <span class="ml-1 font-normal text-subtle">full control</span>
+            </dt>
+            <dd class="m-0 rounded-lg border border-field-line bg-field p-3 font-mono text-[0.85rem] break-all">
+              <code id="edit-code"></code>
+            </dd>
+          </div>
+          <div class="grid gap-1">
+            <dt class="text-sm leading-normal font-semibold">
+              Modify code <span class="ml-1 font-normal text-subtle">content only</span>
+            </dt>
+            <dd class="m-0 rounded-lg border border-field-line bg-field p-3 font-mono text-[0.85rem] break-all">
+              <code id="modify-code"></code>
+            </dd>
+          </div>
+        </dl>
+      </section>
     </main>
 
     <script>
@@ -89,8 +130,24 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
       const markdownInput = document.querySelector<HTMLTextAreaElement>('#markdown');
       const errorElement = document.querySelector<HTMLParagraphElement>('#form-error');
       const submitButton = document.querySelector<HTMLButtonElement>('#publish-button');
+      const publishedSection = document.querySelector<HTMLElement>('#published');
+      const publishedHeading = document.querySelector<HTMLHeadingElement>('#published-heading');
+      const publishedLink = document.querySelector<HTMLAnchorElement>('#published-link');
+      const editCodeElement = document.querySelector<HTMLElement>('#edit-code');
+      const modifyCodeElement = document.querySelector<HTMLElement>('#modify-code');
 
-      if (!form || !titleInput || !markdownInput || !errorElement || !submitButton) {
+      if (
+        !form ||
+        !titleInput ||
+        !markdownInput ||
+        !errorElement ||
+        !submitButton ||
+        !publishedSection ||
+        !publishedHeading ||
+        !publishedLink ||
+        !editCodeElement ||
+        !modifyCodeElement
+      ) {
         throw new Error('Publish form is missing elements');
       }
 
@@ -160,13 +217,27 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
             typeof payload !== 'object' ||
             payload === null ||
             !('url' in payload) ||
-            typeof payload.url !== 'string'
+            typeof payload.url !== 'string' ||
+            !('credentials' in payload) ||
+            typeof payload.credentials !== 'object' ||
+            payload.credentials === null ||
+            !('editCode' in payload.credentials) ||
+            typeof payload.credentials.editCode !== 'string' ||
+            !('modifyCode' in payload.credentials) ||
+            typeof payload.credentials.modifyCode !== 'string'
           ) {
             showError('Got an unexpected response from inkdrop. Please try again.');
             return;
           }
 
-          window.location.assign(payload.url);
+          const shareUrl = new URL(payload.url, window.location.origin).href;
+          publishedLink!.href = shareUrl;
+          publishedLink!.textContent = shareUrl;
+          editCodeElement!.textContent = payload.credentials.editCode;
+          modifyCodeElement!.textContent = payload.credentials.modifyCode;
+          publishedSection!.hidden = false;
+          publishedHeading!.focus();
+          publishedSection!.scrollIntoView({ block: 'nearest' });
         } catch {
           showError('Could not reach inkdrop. Check your connection and try again.');
         } finally {

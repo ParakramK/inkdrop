@@ -1,11 +1,19 @@
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { Context, MiddlewareHandler } from 'hono';
 
-type PublishRateLimitOptions = {
+export type RateLimitOptions = {
   limit?: number;
   windowMs?: number;
   now?: () => number;
   clientKey?: (c: Context) => string;
+};
+
+type RateLimitConfig = {
+  limit: number;
+  windowMs: number;
+  now: () => number;
+  clientKey: (c: Context) => string;
+  message: string;
 };
 
 type Bucket = {
@@ -13,7 +21,8 @@ type Bucket = {
   resetAt: number;
 };
 
-const DEFAULT_LIMIT = 30;
+const DEFAULT_PUBLISH_LIMIT = 30;
+const DEFAULT_CREDENTIAL_LIMIT = 20;
 const DEFAULT_WINDOW_MS = 60_000;
 const MAX_TRACKED_BUCKETS = 10_000;
 
@@ -25,13 +34,13 @@ function defaultClientKey(c: Context): string {
   }
 }
 
-// In-process fixed window; edge rate limiting still applies in multi-instance deployments.
-export function createPublishRateLimit({
-  limit = DEFAULT_LIMIT,
-  windowMs = DEFAULT_WINDOW_MS,
-  now = Date.now,
-  clientKey = defaultClientKey,
-}: PublishRateLimitOptions = {}): MiddlewareHandler {
+function createRateLimit({
+  limit,
+  windowMs,
+  now,
+  clientKey,
+  message,
+}: RateLimitConfig): MiddlewareHandler {
   const buckets = new Map<string, Bucket>();
 
   return async (c, next) => {
@@ -60,10 +69,31 @@ export function createPublishRateLimit({
     if (bucket.count >= limit) {
       const retryAfterSeconds = Math.max(1, Math.ceil((bucket.resetAt - currentTime) / 1000));
       c.header('Retry-After', String(retryAfterSeconds));
-      return c.json({ error: 'Too many pages published. Try again shortly.' }, 429);
+      return c.json({ error: message }, 429);
     }
 
     bucket.count += 1;
     await next();
   };
+}
+
+// In-process fixed window; edge rate limiting still applies in multi-instance deployments.
+export function createPublishRateLimit(options: RateLimitOptions = {}): MiddlewareHandler {
+  return createRateLimit({
+    limit: options.limit ?? DEFAULT_PUBLISH_LIMIT,
+    windowMs: options.windowMs ?? DEFAULT_WINDOW_MS,
+    now: options.now ?? Date.now,
+    clientKey: options.clientKey ?? defaultClientKey,
+    message: 'Too many pages published. Try again shortly.',
+  });
+}
+
+export function createCredentialRateLimit(options: RateLimitOptions = {}): MiddlewareHandler {
+  return createRateLimit({
+    limit: options.limit ?? DEFAULT_CREDENTIAL_LIMIT,
+    windowMs: options.windowMs ?? DEFAULT_WINDOW_MS,
+    now: options.now ?? Date.now,
+    clientKey: options.clientKey ?? defaultClientKey,
+    message: 'Too many credential attempts. Try again shortly.',
+  });
 }

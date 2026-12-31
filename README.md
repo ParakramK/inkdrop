@@ -44,16 +44,65 @@ curl -X POST http://127.0.0.1:3000/api/pages \
 ```
 
 - `POST /api/pages` accepts `{ "title"?: string, "markdown": string }`, returns `201` with
-  `{ "slug", "title", "url" }`, and sets `Location`. A missing or blank title becomes `Untitled`.
-- `GET /api/pages/:slug` returns `{ "slug", "title", "markdown", "createdAt" }`.
+  `{ "slug", "title", "url", "credentials": { "editCode", "modifyCode" } }`, and sets `Location`.
+  A missing or blank title becomes `Untitled`. Credentials are returned only at creation, on
+  rotation, and on claim; those responses are marked `Cache-Control: no-store`.
+- `GET /api/pages/:slug` returns `{ "slug", "title", "markdown", "createdAt" }` with no credentials
+  or hashes.
 - `GET /p/:slug` returns the rendered public page, or a `404` page for unknown slugs.
 
 Limits: title 120 Unicode characters; Markdown 100 KiB; request body 616 KiB. Raw HTML in Markdown is
 escaped, so published content cannot inject markup or scripts.
 
 Anonymous publishing is rate limited in-process to 30 requests per minute per client socket,
-returning `429` with `Retry-After`. Buckets reset on restart and proxies share the socket address, so
-multi-instance or proxied deployments should also apply edge rate limiting.
+returning `429` with `Retry-After`. Credential verification, claiming, rotation, and revocation share
+a separate in-process limit of 20 requests per minute per client socket. Buckets reset on restart and
+proxies share the socket address, so multi-instance or proxied deployments should also apply edge
+rate limiting.
+
+## Edit and modify credentials
+
+Each page has two independent 24-character base64url codes (144 bits of randomness). Only salted
+`scrypt` hashes are stored:
+
+- **Edit code** grants full control: verify, rotate, and revoke credentials.
+- **Modify code** has the content-editing role; it cannot manage credentials.
+
+The UI shows both codes once after publishing. Credential endpoints accept JSON and return generic
+`Invalid credentials` errors on wrong codes:
+
+```sh
+# Verify a code and learn its role: 200 { "role": "edit" | "modify" }
+curl -X POST http://127.0.0.1:3000/api/pages/<slug>/credentials/verify \
+  -H 'Content-Type: application/json' -d '{"code":"<code>"}'
+
+# Replace both credentials (role defaults to "both"; "edit" or "modify" replaces one)
+curl -X POST http://127.0.0.1:3000/api/pages/<slug>/credentials/rotate \
+  -H 'Content-Type: application/json' \
+  -d '{"editCode":"<edit-code>","role":"both"}'
+
+# Revoke credentials (role defaults to "both"; "edit" or "modify" revokes one)
+curl -X POST http://127.0.0.1:3000/api/pages/<slug>/credentials/revoke \
+  -H 'Content-Type: application/json' \
+  -d '{"editCode":"<edit-code>","role":"modify"}'
+
+# Generate new credentials when the page has no edit code (no body)
+curl -X POST http://127.0.0.1:3000/api/pages/<slug>/credentials/claim
+```
+
+Successful credential responses are marked `Cache-Control: no-store`.
+
+Rotation requires the edit code and returns `200` with `{ "credentials": { ... } }` containing only
+the replaced codes (`editCode` for `edit`, `modifyCode` for `modify`, both for `both`) and marks the
+response `Cache-Control: no-store`. Unchanged codes remain valid. Rotation and revocation are
+conditional on the hashes they read, so concurrent changes return `409` with
+`{ "error": "Credentials changed concurrently. Try again." }` instead of overwriting another update.
+
+Revocation clears the selected credential hash and returns `200` with `{ "revoked": role }`.
+Revoked codes no longer verify. Claiming succeeds only when the edit credential is absent (pages
+created before `0002`, after revoking `edit`, or after revoking `both`), replaces both codes so any
+remaining modify code is invalidated, and returns both codes; a page with an active edit credential
+returns `409`.
 
 ## Storage and Cloudflare D1
 
@@ -64,14 +113,17 @@ Storage sits behind a `PageStore` interface with two adapters:
   `D1_ACCOUNT_ID`, `D1_DATABASE_ID`, and `D1_API_TOKEN`. If only some are set, startup fails. D1
   requests time out after 10 seconds.
 
-Apply the schema to D1 before using it:
+Apply the migrations to D1 in order before using it; `0002` adds credential hash columns and
+preserves existing rows:
 
 ```sh
-# From migrations/0001_create_pages.sql
 wrangler d1 execute <database-name> --remote --file=migrations/0001_create_pages.sql
+wrangler d1 execute <database-name> --remote --file=migrations/0002_add_page_credentials.sql
 ```
 
-The migration file and local schema must stay in sync.
+The migration files and local schema must stay in sync. Existing local SQLite files are upgraded
+automatically with missing credential columns. Pre-credential pages have empty hashes and no working
+code until claimed with `POST /api/pages/:slug/credentials/claim`.
 
 ## Quality checks
 
