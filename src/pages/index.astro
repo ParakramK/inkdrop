@@ -1,6 +1,5 @@
 ---
 import '../styles/global.css';
-import { MAX_MARKDOWN_BYTES } from '../shared/limits';
 ---
 
 <!doctype html>
@@ -22,6 +21,14 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
         </h1>
         <p class="m-0 text-muted">
           Write something, publish it, share the link. No account needed.
+        </p>
+        <p class="m-0 text-sm leading-normal">
+          <a
+            href="/edit"
+            class="font-semibold text-brand-text underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          >
+            Edit an existing page
+          </a>
         </p>
       </header>
 
@@ -46,19 +53,10 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
         </div>
 
         <div class="grid gap-[0.4rem]">
-          <label for="markdown" class="text-sm leading-normal font-semibold">
+          <label id="markdown-label" class="text-sm leading-normal font-semibold">
             Markdown <span class="ml-1 font-normal text-subtle">required</span>
           </label>
-          <textarea
-            id="markdown"
-            name="markdown"
-            rows="14"
-            maxlength={MAX_MARKDOWN_BYTES}
-            placeholder="Start writing…"
-            aria-describedby="form-error"
-            required
-            class="min-h-64 w-full resize-y rounded-lg border border-field-line bg-field p-3 font-mono text-[0.9rem] leading-[1.6] text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-          ></textarea>
+          <div id="markdown-editor"></div>
         </div>
 
         <p id="form-error" class="m-0 text-[0.9rem] text-error" role="alert" hidden></p>
@@ -123,11 +121,13 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
     </main>
 
     <script>
-      import { MAX_MARKDOWN_BYTES, MAX_TITLE_LENGTH } from '../shared/limits';
+      import { createMarkdownEditor } from '../client/editor';
+      import { getErrorMessage, validateDraft } from '../client/forms';
 
       const form = document.querySelector<HTMLFormElement>('#publish-form');
       const titleInput = document.querySelector<HTMLInputElement>('#title');
-      const markdownInput = document.querySelector<HTMLTextAreaElement>('#markdown');
+      const markdownLabel = document.querySelector<HTMLElement>('#markdown-label');
+      const markdownContainer = document.querySelector<HTMLElement>('#markdown-editor');
       const errorElement = document.querySelector<HTMLParagraphElement>('#form-error');
       const submitButton = document.querySelector<HTMLButtonElement>('#publish-button');
       const publishedSection = document.querySelector<HTMLElement>('#published');
@@ -139,7 +139,8 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
       if (
         !form ||
         !titleInput ||
-        !markdownInput ||
+        !markdownLabel ||
+        !markdownContainer ||
         !errorElement ||
         !submitButton ||
         !publishedSection ||
@@ -151,6 +152,18 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
         throw new Error('Publish form is missing elements');
       }
 
+      const markdownEditor = createMarkdownEditor(markdownContainer, {
+        ariaLabelledBy: 'markdown-label',
+        ariaDescribedBy: 'form-error',
+        placeholder: 'Start writing…',
+        required: true,
+        onChange: () => markdownEditor.setInvalid(false),
+      });
+
+      markdownLabel.addEventListener('click', () => {
+        markdownEditor.focus();
+      });
+
       function showError(message: string) {
         errorElement!.textContent = message;
         errorElement!.hidden = false;
@@ -160,33 +173,23 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
         titleInput.removeAttribute('aria-invalid');
       });
 
-      markdownInput.addEventListener('input', () => {
-        markdownInput.removeAttribute('aria-invalid');
-      });
-
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
         errorElement!.hidden = true;
 
         const title = titleInput!.value;
-        const markdown = markdownInput!.value;
+        const markdown = markdownEditor.getValue();
 
-        if ([...title.trim()].length > MAX_TITLE_LENGTH) {
-          titleInput!.setAttribute('aria-invalid', 'true');
-          showError(`Title must be at most ${MAX_TITLE_LENGTH} characters.`);
-          titleInput!.focus();
-          return;
-        }
-        if (!markdown.trim()) {
-          markdownInput!.setAttribute('aria-invalid', 'true');
-          showError('Write some Markdown before publishing.');
-          markdownInput!.focus();
-          return;
-        }
-        if (new TextEncoder().encode(markdown).length > MAX_MARKDOWN_BYTES) {
-          markdownInput!.setAttribute('aria-invalid', 'true');
-          showError('Your page is too long. Shorten it and try again.');
-          markdownInput!.focus();
+        const validationError = validateDraft(title, markdown);
+        if (validationError) {
+          showError(validationError.message);
+          if (validationError.field === 'title') {
+            titleInput!.setAttribute('aria-invalid', 'true');
+            titleInput!.focus();
+          } else {
+            markdownEditor.setInvalid(true);
+            markdownEditor.focus();
+          }
           return;
         }
 
@@ -202,14 +205,7 @@ import { MAX_MARKDOWN_BYTES } from '../shared/limits';
           const payload: unknown = await response.json().catch(() => null);
 
           if (!response.ok) {
-            const message =
-              typeof payload === 'object' &&
-              payload !== null &&
-              'error' in payload &&
-              typeof payload.error === 'string'
-                ? payload.error
-                : 'Could not publish your page. Please try again.';
-            showError(message);
+            showError(getErrorMessage(payload, 'Could not publish your page. Please try again.'));
             return;
           }
 
