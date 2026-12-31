@@ -42,8 +42,10 @@ describe('SQLite page store', () => {
       slug: SLUG_A,
       title: 'Hello',
       markdown: '# Hi',
+      version: 1,
     });
     expect(Number.isNaN(Date.parse(created.createdAt))).toBe(false);
+    expect(created.updatedAt).toBe(created.createdAt);
     expect(created.credentials.editCode).toMatch(/^[A-Za-z0-9_-]{24}$/);
     expect(created.credentials.modifyCode).toMatch(/^[A-Za-z0-9_-]{24}$/);
     expect(created.credentials.editCode).not.toBe(created.credentials.modifyCode);
@@ -53,6 +55,8 @@ describe('SQLite page store', () => {
       title: created.title,
       markdown: created.markdown,
       createdAt: created.createdAt,
+      updatedAt: created.updatedAt,
+      version: created.version,
     };
     expect(await store.findBySlug(SLUG_A)).toEqual(page);
     expect(await store.findBySlug('missingpage1')).toBeUndefined();
@@ -137,6 +141,142 @@ describe('SQLite page store', () => {
     db.close();
   });
 
+  it('updates pages with version checks and custom slugs', async () => {
+    const db = openDatabase(':memory:');
+    const store = createSqlitePageStore(db, sequence(SLUG_A, SLUG_B));
+
+    const first = await store.create({ title: 'First', markdown: 'One' });
+    const second = await store.create({ title: 'Second', markdown: 'Two' });
+    const hashes = await store.getCredentialHashes(SLUG_A);
+    const updatedAt = '2026-02-03T04:05:06.000Z';
+
+    expect(
+      await store.update(SLUG_A, {
+        slug: SLUG_A,
+        title: 'Updated',
+        markdown: '# New',
+        updatedAt,
+        expectedVersion: 1,
+        expectedCreatedAt: first.createdAt,
+      }),
+    ).toBe(true);
+    expect(await store.findBySlug(SLUG_A)).toEqual({
+      slug: SLUG_A,
+      title: 'Updated',
+      markdown: '# New',
+      createdAt: first.createdAt,
+      updatedAt,
+      version: 2,
+    });
+    expect(
+      await store.update(SLUG_A, {
+        slug: SLUG_A,
+        title: 'Stale',
+        markdown: 'Stale',
+        updatedAt,
+        expectedVersion: 1,
+        expectedCreatedAt: first.createdAt,
+      }),
+    ).toBe(false);
+    expect(
+      await store.update(SLUG_A, {
+        slug: SLUG_A,
+        title: 'Wrong identity',
+        markdown: 'Body',
+        updatedAt,
+        expectedVersion: 2,
+        expectedCreatedAt: '2025-01-01T00:00:00.000Z',
+      }),
+    ).toBe(false);
+
+    expect(
+      await store.update(SLUG_A, {
+        slug: 'custom-slug',
+        title: 'Updated',
+        markdown: '# New',
+        updatedAt,
+        expectedVersion: 2,
+        expectedCreatedAt: first.createdAt,
+      }),
+    ).toBe(true);
+    expect(await store.findBySlug(SLUG_A)).toBeUndefined();
+    expect(await store.findBySlug('custom-slug')).toEqual({
+      slug: 'custom-slug',
+      title: 'Updated',
+      markdown: '# New',
+      createdAt: first.createdAt,
+      updatedAt,
+      version: 3,
+    });
+    expect(await store.getCredentialHashes('custom-slug')).toEqual(hashes);
+    expect(
+      await store.update(SLUG_B, {
+        slug: 'custom-slug',
+        title: 'Second',
+        markdown: 'Two',
+        updatedAt,
+        expectedVersion: 1,
+        expectedCreatedAt: second.createdAt,
+      }),
+    ).toBe(false);
+    expect(await store.findBySlug(SLUG_B)).toEqual({
+      slug: second.slug,
+      title: second.title,
+      markdown: second.markdown,
+      createdAt: second.createdAt,
+      updatedAt: second.updatedAt,
+      version: second.version,
+    });
+    expect(
+      await store.update('missingpage1', {
+        slug: 'missingpage1',
+        title: 'Missing',
+        markdown: 'None',
+        updatedAt,
+        expectedVersion: 1,
+        expectedCreatedAt: updatedAt,
+      }),
+    ).toBe(false);
+    expect(
+      await store.update('custom-slug', {
+        slug: 'bad slug',
+        title: 'Updated',
+        markdown: '# New',
+        updatedAt,
+        expectedVersion: 3,
+        expectedCreatedAt: first.createdAt,
+      }),
+    ).toBe(false);
+    expect((await store.findBySlug('custom-slug'))?.version).toBe(3);
+    expect(
+      await store.update('bad slug', {
+        slug: 'bad slug',
+        title: 'Bad',
+        markdown: 'Slug',
+        updatedAt,
+        expectedVersion: 1,
+        expectedCreatedAt: updatedAt,
+      }),
+    ).toBe(false);
+    db.close();
+  });
+
+  it('deletes pages with version checks', async () => {
+    const db = openDatabase(':memory:');
+    const store = createSqlitePageStore(db, sequence(SLUG_A));
+
+    const created = await store.create({ title: 'Delete me', markdown: 'Body' });
+
+    expect(await store.delete(SLUG_A, 2, created.createdAt)).toBe(false);
+    expect(await store.delete(SLUG_A, 1, '2025-01-01T00:00:00.000Z')).toBe(false);
+    expect((await store.findBySlug(SLUG_A))?.version).toBe(1);
+    expect(await store.delete(SLUG_A, 1, created.createdAt)).toBe(true);
+    expect(await store.findBySlug(SLUG_A)).toBeUndefined();
+    expect(await store.delete(SLUG_A, 1, created.createdAt)).toBe(false);
+    expect(await store.delete('bad slug', 1, created.createdAt)).toBe(false);
+    db.close();
+  });
+
   it('retries when a generated slug already exists', async () => {
     const db = openDatabase(':memory:');
     const store = createSqlitePageStore(db, sequence(SLUG_A, SLUG_A, SLUG_B));
@@ -192,6 +332,8 @@ describe('SQLite page store', () => {
         title: created.title,
         markdown: created.markdown,
         createdAt: created.createdAt,
+        updatedAt: created.updatedAt,
+        version: created.version,
       });
       expect(await reopenedStore.getCredentialHashes(SLUG_A)).toEqual(hashes);
       reopened.close();
@@ -227,6 +369,8 @@ describe('SQLite page store', () => {
         title: 'Legacy',
         markdown: 'Old body',
         createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        version: 1,
       });
       expect(await store.getCredentialHashes(SLUG_A)).toEqual({
         editCodeHash: '',
@@ -241,12 +385,76 @@ describe('SQLite page store', () => {
     }
   });
 
+  it('upgrades M4 databases while preserving credentials', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'inkdrop-m4-db-'));
+    const databasePath = join(dir, 'm4.db');
+
+    try {
+      const legacy = new DatabaseSync(databasePath);
+      legacy.exec(
+        await readFile(new URL('../../migrations/0001_create_pages.sql', import.meta.url), 'utf8'),
+      );
+      legacy.exec(
+        await readFile(
+          new URL('../../migrations/0002_add_page_credentials.sql', import.meta.url),
+          'utf8',
+        ),
+      );
+      legacy
+        .prepare(
+          'INSERT INTO pages (slug, title, markdown, created_at, edit_code_hash, modify_code_hash) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(SLUG_A, 'M4 page', 'Body', '2026-01-01T00:00:00.000Z', 'edit-hash', 'modify-hash');
+      legacy.close();
+
+      const upgraded = openDatabase(databasePath);
+      const store = createSqlitePageStore(upgraded);
+
+      expect(await store.findBySlug(SLUG_A)).toEqual({
+        slug: SLUG_A,
+        title: 'M4 page',
+        markdown: 'Body',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        version: 1,
+      });
+      expect(await store.getCredentialHashes(SLUG_A)).toEqual({
+        editCodeHash: 'edit-hash',
+        modifyCodeHash: 'modify-hash',
+      });
+      expect(
+        await store.update(SLUG_A, {
+          slug: SLUG_A,
+          title: 'M4 page updated',
+          markdown: 'Body',
+          updatedAt: '2026-02-01T00:00:00.000Z',
+          expectedVersion: 1,
+          expectedCreatedAt: '2026-01-01T00:00:00.000Z',
+        }),
+      ).toBe(true);
+      expect(await store.getCredentialHashes(SLUG_A)).toEqual({
+        editCodeHash: 'edit-hash',
+        modifyCodeHash: 'modify-hash',
+      });
+      upgraded.close();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps the D1 migrations in sync with the local schema', async () => {
     const migrationNames = (await readdir(new URL('../../migrations', import.meta.url)))
       .filter((name) => name.endsWith('.sql'))
       .sort();
     const migrated = new DatabaseSync(':memory:');
     for (const name of migrationNames) {
+      if (name === '0003_add_page_versions.sql') {
+        migrated
+          .prepare(
+            'INSERT INTO pages (slug, title, markdown, created_at, edit_code_hash, modify_code_hash) VALUES (?, ?, ?, ?, ?, ?)',
+          )
+          .run(SLUG_A, 'M4 row', 'Body', '2026-01-01T00:00:00.000Z', 'edit-hash', 'modify-hash');
+      }
       migrated.exec(await readFile(new URL(`../../migrations/${name}`, import.meta.url), 'utf8'));
     }
     const local = openDatabase(':memory:');
@@ -262,9 +470,31 @@ describe('SQLite page store', () => {
       ).map(({ name, type, notnull, pk }) => ({ name, type, notnull, pk }));
 
     try {
-      expect(migrationNames).toEqual(['0001_create_pages.sql', '0002_add_page_credentials.sql']);
-      expect(columns(local)).toHaveLength(6);
+      expect(migrationNames).toEqual([
+        '0001_create_pages.sql',
+        '0002_add_page_credentials.sql',
+        '0003_add_page_versions.sql',
+      ]);
+      expect(columns(local)).toHaveLength(8);
       expect(columns(migrated)).toEqual(columns(local));
+      expect(
+        migrated
+          .prepare(
+            `SELECT slug, title, markdown, created_at AS createdAt, updated_at AS updatedAt,
+               version, edit_code_hash AS editCodeHash, modify_code_hash AS modifyCodeHash
+             FROM pages WHERE slug = ?`,
+          )
+          .get(SLUG_A),
+      ).toEqual({
+        slug: SLUG_A,
+        title: 'M4 row',
+        markdown: 'Body',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        version: 1,
+        editCodeHash: 'edit-hash',
+        modifyCodeHash: 'modify-hash',
+      });
     } finally {
       migrated.close();
       local.close();
@@ -309,15 +539,19 @@ describe('D1 page store', () => {
     const headers = calls[0]!.init?.headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer secret-token');
     expect(calls[0]!.init?.signal).toBeInstanceOf(AbortSignal);
-    const body = JSON.parse(String(calls[0]!.init?.body)) as { sql: string; params: string[] };
+    const body = JSON.parse(String(calls[0]!.init?.body)) as { sql: string; params: unknown[] };
     expect(body.sql).toContain('INSERT INTO pages');
-    expect(body.params).toHaveLength(6);
+    expect(body.params).toHaveLength(8);
     expect(body.params.slice(0, 3)).toEqual([SLUG_A, 'Hello', '# Hi']);
-    expect(Number.isNaN(Date.parse(body.params[3]!))).toBe(false);
+    expect(Number.isNaN(Date.parse(String(body.params[3])))).toBe(false);
     expect(body.params[4]).toMatch(/^scrypt\$/);
     expect(body.params[5]).toMatch(/^scrypt\$/);
-    const secondBody = JSON.parse(String(calls[1]!.init?.body)) as { params: string[] };
-    expect(secondBody.params.slice(4)).toEqual(body.params.slice(4));
+    expect(body.params[6]).toBe(body.params[3]);
+    expect(body.params[7]).toBe(1);
+    const secondBody = JSON.parse(String(calls[1]!.init?.body)) as { params: unknown[] };
+    expect(secondBody.params.slice(4, 6)).toEqual(body.params.slice(4, 6));
+    expect(secondBody.params[6]).toBe(secondBody.params[3]);
+    expect(secondBody.params[7]).toBe(1);
   });
 
   it('finds a page through the D1 query API', async () => {
@@ -334,6 +568,8 @@ describe('D1 page store', () => {
                 title: 'From D1',
                 markdown: 'Body',
                 createdAt: '2026-01-02T03:04:05.000Z',
+                updatedAt: '2026-01-03T03:04:05.000Z',
+                version: 3,
               },
             ],
             meta: { changes: 0 },
@@ -350,12 +586,46 @@ describe('D1 page store', () => {
       title: 'From D1',
       markdown: 'Body',
       createdAt: '2026-01-02T03:04:05.000Z',
+      updatedAt: '2026-01-03T03:04:05.000Z',
+      version: 3,
     });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [, init] = vi.mocked(fetchImpl).mock.calls[0]!;
     const body = JSON.parse(String(init?.body)) as { sql: string; params: string[] };
     expect(body.sql).toContain('SELECT slug, title, markdown');
     expect(body.params).toEqual([SLUG_A]);
+  });
+
+  it('falls back to createdAt when D1 returns a blank updatedAt', async () => {
+    const fetchImpl: typeof fetch = vi.fn(async () =>
+      jsonResponse({
+        success: true,
+        errors: [],
+        result: [
+          {
+            success: true,
+            results: [
+              {
+                slug: SLUG_A,
+                title: 'From D1',
+                markdown: 'Body',
+                createdAt: '2026-01-02T03:04:05.000Z',
+                updatedAt: '',
+                version: 1,
+              },
+            ],
+            meta: { changes: 0 },
+          },
+        ],
+      }),
+    );
+    const store = createD1PageStore(config(fetchImpl));
+
+    expect(await store.findBySlug(SLUG_A)).toMatchObject({
+      createdAt: '2026-01-02T03:04:05.000Z',
+      updatedAt: '2026-01-02T03:04:05.000Z',
+      version: 1,
+    });
   });
 
   it('returns undefined without querying D1 for unknown or invalid slugs', async () => {
@@ -434,6 +704,62 @@ describe('D1 page store', () => {
     expect(body.params).toEqual(['new-edit-hash', SLUG_A, 'old-edit-hash']);
   });
 
+  it('updates and deletes pages through the D1 query API', async () => {
+    const calls: { sql: string; params: unknown[] }[] = [];
+    const fetchImpl: typeof fetch = vi.fn(async (_input, init) => {
+      calls.push(JSON.parse(String(init?.body)) as { sql: string; params: unknown[] });
+      return jsonResponse({
+        success: true,
+        errors: [],
+        result: [{ success: true, results: [], meta: { changes: 1 } }],
+      });
+    });
+    const store = createD1PageStore(config(fetchImpl));
+    const updatedAt = '2026-02-03T04:05:06.000Z';
+    const createdAt = '2026-02-01T04:05:06.000Z';
+
+    expect(
+      await store.update(SLUG_A, {
+        slug: 'custom-slug',
+        title: 'Updated',
+        markdown: '# New',
+        updatedAt,
+        expectedVersion: 2,
+        expectedCreatedAt: createdAt,
+      }),
+    ).toBe(true);
+    expect(
+      await store.update('bad slug', {
+        slug: 'bad slug',
+        title: 'Updated',
+        markdown: '# New',
+        updatedAt,
+        expectedVersion: 2,
+        expectedCreatedAt: createdAt,
+      }),
+    ).toBe(false);
+    expect(await store.delete(SLUG_A, 3, createdAt)).toBe(true);
+    expect(await store.delete('bad slug', 3, createdAt)).toBe(false);
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.sql).toContain('UPDATE pages');
+    expect(calls[0]!.sql).toContain('WHERE slug = ? AND version = ? AND created_at = ?');
+    expect(calls[0]!.params).toEqual([
+      'custom-slug',
+      'Updated',
+      '# New',
+      updatedAt,
+      SLUG_A,
+      2,
+      createdAt,
+      'custom-slug',
+      'custom-slug',
+    ]);
+    expect(calls[1]!.sql).toContain('DELETE FROM pages');
+    expect(calls[1]!.sql).toContain('WHERE slug = ? AND version = ? AND created_at = ?');
+    expect(calls[1]!.params).toEqual([SLUG_A, 3, createdAt]);
+  });
+
   it('surfaces D1 API error messages', async () => {
     const fetchImpl: typeof fetch = vi.fn(async () =>
       jsonResponse({
@@ -487,6 +813,8 @@ describe('store selection from the environment', () => {
     expect(typeof store.create).toBe('function');
     expect(typeof store.getCredentialHashes).toBe('function');
     expect(typeof store.updateCredentialHashes).toBe('function');
+    expect(typeof store.update).toBe('function');
+    expect(typeof store.delete).toBe('function');
   });
 
   it('uses local SQLite with DATABASE_PATH when D1 is not configured', async () => {
@@ -500,6 +828,8 @@ describe('store selection from the environment', () => {
         title: created.title,
         markdown: created.markdown,
         createdAt: created.createdAt,
+        updatedAt: created.createdAt,
+        version: 1,
       });
     } finally {
       await rm(dir, { recursive: true, force: true });

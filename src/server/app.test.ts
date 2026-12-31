@@ -42,12 +42,29 @@ function publish(body: unknown) {
   });
 }
 
-function postJson(target: ReturnType<typeof createApp>, path: string, body: unknown) {
+function sendJson(
+  target: ReturnType<typeof createApp>,
+  method: string,
+  path: string,
+  body: unknown,
+) {
   return target.request(path, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+}
+
+function postJson(target: ReturnType<typeof createApp>, path: string, body: unknown) {
+  return sendJson(target, 'POST', path, body);
+}
+
+function patchJson(target: ReturnType<typeof createApp>, path: string, body: unknown) {
+  return sendJson(target, 'PATCH', path, body);
+}
+
+function deleteJson(target: ReturnType<typeof createApp>, path: string, body: unknown) {
+  return sendJson(target, 'DELETE', path, body);
 }
 
 async function publishPage(body: unknown = { markdown: 'Body' }) {
@@ -140,8 +157,11 @@ describe('anonymous page publishing', () => {
       title: 'Hello',
       markdown: '# Hi\n\nBody **text**',
       createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+      version: 1,
     });
     expect(Number.isNaN(Date.parse(page.createdAt))).toBe(false);
+    expect(page.updatedAt).toBe(page.createdAt);
     expect(JSON.stringify(page)).not.toContain(result.credentials.editCode);
     expect(JSON.stringify(page)).not.toContain(result.credentials.modifyCode);
   });
@@ -283,6 +303,8 @@ describe('anonymous page publishing', () => {
           modifyCodeHash: '',
         }),
         updateCredentialHashes: async () => true,
+        update: async () => true,
+        delete: async () => true,
       },
     });
 
@@ -303,6 +325,508 @@ describe('anonymous page publishing', () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+});
+
+describe('page editing, deletion, and custom slugs', () => {
+  it('edits content with modify or edit codes and increments the version', async () => {
+    const page = await publishPage({ title: 'Before', markdown: '# Before' });
+    const before = await (await app.request(`/api/pages/${page.slug}`)).json();
+
+    const response = await patchJson(app, `/api/pages/${page.slug}`, {
+      code: page.credentials.modifyCode,
+      expectedVersion: 1,
+      title: 'After',
+      markdown: '# After\n\nNew body',
+    });
+
+    expect(response.status).toBe(200);
+    const updated = await response.json();
+    expect(updated).toEqual({
+      slug: page.slug,
+      title: 'After',
+      markdown: '# After\n\nNew body',
+      createdAt: before.createdAt,
+      updatedAt: expect.any(String),
+      version: 2,
+    });
+    expect(Number.isNaN(Date.parse(updated.updatedAt))).toBe(false);
+    expect(JSON.stringify(updated)).not.toContain(page.credentials.modifyCode);
+    expect(await (await app.request(`/api/pages/${page.slug}`)).json()).toEqual(updated);
+
+    const titleOnly = await patchJson(app, `/api/pages/${page.slug}`, {
+      code: page.credentials.editCode,
+      expectedVersion: 2,
+      title: '  Only title  ',
+    });
+    expect(titleOnly.status).toBe(200);
+    expect(await titleOnly.json()).toEqual({
+      slug: page.slug,
+      title: 'Only title',
+      markdown: '# After\n\nNew body',
+      createdAt: before.createdAt,
+      updatedAt: expect.any(String),
+      version: 3,
+    });
+
+    const markdownOnly = await patchJson(app, `/api/pages/${page.slug}`, {
+      code: page.credentials.modifyCode,
+      expectedVersion: 3,
+      markdown: '# Final',
+    });
+    expect(markdownOnly.status).toBe(200);
+    expect(await markdownOnly.json()).toEqual({
+      slug: page.slug,
+      title: 'Only title',
+      markdown: '# Final',
+      createdAt: before.createdAt,
+      updatedAt: expect.any(String),
+      version: 4,
+    });
+
+    const html = await (await app.request(`/p/${page.slug}`)).text();
+    expect(html).toContain('<title>Only title — inkdrop</title>');
+    expect(html).toContain('<h1>Final</h1>');
+    const verify = await postJson(app, `/api/pages/${page.slug}/credentials/verify`, {
+      code: page.credentials.editCode,
+    });
+    expect(await verify.json()).toEqual({ role: 'edit' });
+  });
+
+  it('allows modify code to submit an unchanged slug', async () => {
+    const page = await publishPage({ title: 'Before', markdown: 'Body' });
+    const response = await patchJson(app, `/api/pages/${page.slug}`, {
+      code: page.credentials.modifyCode,
+      expectedVersion: 1,
+      slug: page.slug,
+      title: 'With same slug',
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      slug: page.slug,
+      title: 'With same slug',
+      version: 2,
+    });
+  });
+
+  it('defaults a blank updated title to Untitled', async () => {
+    const page = await publishPage({ title: 'Before', markdown: 'Body' });
+    const response = await patchJson(app, `/api/pages/${page.slug}`, {
+      code: page.credentials.editCode,
+      expectedVersion: 1,
+      title: '   ',
+    });
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).title).toBe('Untitled');
+  });
+
+  it('changes the slug with the edit code and keeps page and credentials attached', async () => {
+    const page = await publishPage({ title: 'Custom', markdown: '# Custom' });
+    const oldSlug = page.slug;
+    const response = await patchJson(app, `/api/pages/${oldSlug}`, {
+      code: page.credentials.editCode,
+      expectedVersion: 1,
+      slug: 'my-custom-slug',
+    });
+
+    expect(response.status).toBe(200);
+    const updated = await response.json();
+    expect(updated).toEqual({
+      slug: 'my-custom-slug',
+      title: 'Custom',
+      markdown: '# Custom',
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+      version: 2,
+    });
+    expect((await app.request(`/api/pages/${oldSlug}`)).status).toBe(404);
+    expect(await (await app.request('/api/pages/my-custom-slug')).json()).toEqual(updated);
+    expect((await app.request('/p/my-custom-slug')).status).toBe(200);
+    expect((await app.request(`/p/${oldSlug}`)).status).toBe(404);
+
+    const verify = await postJson(app, '/api/pages/my-custom-slug/credentials/verify', {
+      code: page.credentials.modifyCode,
+    });
+    expect(await verify.json()).toEqual({ role: 'modify' });
+    const rotate = await postJson(app, '/api/pages/my-custom-slug/credentials/rotate', {
+      editCode: page.credentials.editCode,
+    });
+    expect(rotate.status).toBe(200);
+  });
+
+  it('limits slug changes to the edit code and rejects taken slugs', async () => {
+    const page = await publishPage({ title: 'Mine', markdown: 'Body' });
+    const other = await publishPage({ title: 'Other', markdown: 'Other' });
+    await patchJson(app, `/api/pages/${other.slug}`, {
+      code: other.credentials.editCode,
+      expectedVersion: 1,
+      slug: 'taken-slug',
+    });
+
+    const forbidden = await patchJson(app, `/api/pages/${page.slug}`, {
+      code: page.credentials.modifyCode,
+      expectedVersion: 1,
+      slug: 'my-new-slug',
+    });
+    expect(forbidden.status).toBe(403);
+    expect(await forbidden.json()).toEqual({ error: 'Edit code required to change slug' });
+    expect((await (await app.request(`/api/pages/${page.slug}`)).json()).version).toBe(1);
+
+    const conflict = await patchJson(app, `/api/pages/${page.slug}`, {
+      code: page.credentials.editCode,
+      expectedVersion: 1,
+      slug: 'taken-slug',
+    });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({ error: 'Slug already taken' });
+    expect((await (await app.request(`/api/pages/${page.slug}`)).json()).version).toBe(1);
+    expect((await app.request(`/p/${page.slug}`)).status).toBe(200);
+
+    const renamed = await patchJson(app, `/api/pages/${page.slug}`, {
+      code: page.credentials.editCode,
+      expectedVersion: 1,
+      slug: 'same-slug',
+    });
+    expect(renamed.status).toBe(200);
+    const sameSlug = await patchJson(app, '/api/pages/same-slug', {
+      code: page.credentials.editCode,
+      expectedVersion: 2,
+      slug: 'same-slug',
+      title: 'Same slug',
+    });
+    expect(sameSlug.status).toBe(200);
+    expect(await sameSlug.json()).toEqual({
+      slug: 'same-slug',
+      title: 'Same slug',
+      markdown: 'Body',
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+      version: 3,
+    });
+  });
+
+  it('serializes concurrent custom slug changes atomically', async () => {
+    const first = await publishPage({ title: 'First', markdown: 'One' });
+    const second = await publishPage({ title: 'Second', markdown: 'Two' });
+    const responses = await Promise.all([
+      patchJson(app, `/api/pages/${first.slug}`, {
+        code: first.credentials.editCode,
+        expectedVersion: 1,
+        slug: 'shared-slug',
+      }),
+      patchJson(app, `/api/pages/${second.slug}`, {
+        code: second.credentials.editCode,
+        expectedVersion: 1,
+        slug: 'shared-slug',
+      }),
+    ]);
+
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    const winner = responses.find((response) => response.status === 200)!;
+    const loser = responses.find((response) => response.status === 409)!;
+    const expected = await winner.json();
+    expect(expected.slug).toBe('shared-slug');
+    expect(expected.version).toBe(2);
+    expect(await loser.json()).toEqual({ error: 'Slug already taken' });
+    expect(await (await app.request('/api/pages/shared-slug')).json()).toEqual(expected);
+
+    const [firstPage, secondPage] = await Promise.all([
+      app.request(`/api/pages/${first.slug}`),
+      app.request(`/api/pages/${second.slug}`),
+    ]);
+    expect([firstPage.status, secondPage.status].sort()).toEqual([200, 404]);
+    const remaining = firstPage.status === 200 ? firstPage : secondPage;
+    expect(await remaining.json()).toMatchObject({ version: 1 });
+  });
+
+  it('returns 409 when a concurrent rename races a content edit', async () => {
+    const page = await publishPage({ title: 'Start', markdown: '# Start' });
+    const responses = await Promise.all([
+      patchJson(app, `/api/pages/${page.slug}`, {
+        code: page.credentials.editCode,
+        expectedVersion: 1,
+        slug: 'race-slug',
+      }),
+      patchJson(app, `/api/pages/${page.slug}`, {
+        code: page.credentials.modifyCode,
+        expectedVersion: 1,
+        title: 'Edited',
+        markdown: '# Edited',
+      }),
+    ]);
+
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    const winner = responses.find((response) => response.status === 200)!;
+    const loser = responses.find((response) => response.status === 409)!;
+    expect(await loser.json()).toEqual({ error: 'Page was modified concurrently' });
+    const winningPage = await winner.json();
+    expect(winningPage.version).toBe(2);
+    expect(await (await app.request(`/api/pages/${winningPage.slug}`)).json()).toEqual(winningPage);
+  });
+
+  it('validates page update and delete request bodies', async () => {
+    const page = await publishPage({ title: 'Edit me', markdown: 'Body' });
+    const updatePath = `/api/pages/${page.slug}`;
+
+    const noType = await app.request(updatePath, {
+      method: 'PATCH',
+      body: JSON.stringify({}),
+    });
+    expect(noType.status).toBe(415);
+    const malformed = await app.request(updatePath, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{',
+    });
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toEqual({ error: 'Invalid JSON body' });
+    expect((await patchJson(app, updatePath, ['bad'])).status).toBe(400);
+    expect(await (await patchJson(app, updatePath, {})).json()).toEqual({
+      error: 'code is required',
+    });
+    expect(
+      await (
+        await patchJson(app, updatePath, {
+          code: page.credentials.editCode,
+          expectedVersion: 1,
+        })
+      ).json(),
+    ).toEqual({ error: 'At least one of title, markdown, or slug is required' });
+    expect(
+      await (
+        await patchJson(app, updatePath, {
+          code: page.credentials.editCode,
+          title: 'No version',
+        })
+      ).json(),
+    ).toEqual({ error: 'expectedVersion is required' });
+    for (const expectedVersion of [0, -1, 1.5, '1']) {
+      const response = await patchJson(app, updatePath, {
+        code: page.credentials.editCode,
+        expectedVersion,
+        title: 'Bad version',
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: 'expectedVersion must be a positive integer',
+      });
+    }
+    expect(
+      await (
+        await patchJson(app, updatePath, {
+          code: page.credentials.editCode,
+          expectedVersion: 1,
+          title: 7,
+        })
+      ).json(),
+    ).toEqual({ error: 'title must be a string' });
+    expect(
+      await (
+        await patchJson(app, updatePath, {
+          code: page.credentials.editCode,
+          expectedVersion: 1,
+          markdown: 7,
+        })
+      ).json(),
+    ).toEqual({ error: 'markdown must be a string' });
+    expect(
+      await (
+        await patchJson(app, updatePath, {
+          code: page.credentials.editCode,
+          expectedVersion: 1,
+          markdown: '   ',
+        })
+      ).json(),
+    ).toEqual({ error: 'markdown cannot be empty' });
+    expect(
+      await (
+        await patchJson(app, updatePath, {
+          code: page.credentials.editCode,
+          expectedVersion: 1,
+          title: 'a'.repeat(MAX_TITLE_LENGTH + 1),
+        })
+      ).json(),
+    ).toEqual({ error: `title must be at most ${MAX_TITLE_LENGTH} characters` });
+    const longMarkdown = await patchJson(app, updatePath, {
+      code: page.credentials.editCode,
+      expectedVersion: 1,
+      markdown: 'a'.repeat(MAX_MARKDOWN_BYTES + 1),
+    });
+    expect(longMarkdown.status).toBe(413);
+    expect(await longMarkdown.json()).toEqual({
+      error: `markdown must be at most ${MAX_MARKDOWN_BYTES} bytes`,
+    });
+    expect(
+      await (
+        await patchJson(app, updatePath, {
+          code: page.credentials.editCode,
+          expectedVersion: 1,
+          slug: 7,
+        })
+      ).json(),
+    ).toEqual({ error: 'slug must be a string' });
+    for (const slug of ['ab', 'Bad', 'a--b', '-abc', 'abc-', 'has space', 'a'.repeat(65)]) {
+      const response = await patchJson(app, updatePath, {
+        code: page.credentials.editCode,
+        expectedVersion: 1,
+        slug,
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: 'slug must be 3-64 lowercase letters, numbers, or single hyphens',
+      });
+    }
+    expect(
+      await (
+        await patchJson(app, '/api/pages/missingpage1', {
+          code: page.credentials.editCode,
+          expectedVersion: 1,
+          title: 'Missing',
+        })
+      ).json(),
+    ).toEqual({ error: 'Page not found' });
+    const wrongCode = await patchJson(app, updatePath, {
+      code: 'wrong-code',
+      expectedVersion: 1,
+      title: 'Wrong',
+    });
+    expect(wrongCode.status).toBe(401);
+    expect(await wrongCode.json()).toEqual({ error: 'Invalid credentials' });
+
+    const noDeleteType = await app.request(updatePath, { method: 'DELETE', body: '{}' });
+    expect(noDeleteType.status).toBe(415);
+    const badDeleteJson = await app.request(updatePath, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{',
+    });
+    expect(badDeleteJson.status).toBe(400);
+    expect(await (await deleteJson(app, updatePath, {})).json()).toEqual({
+      error: 'code is required',
+    });
+    expect(
+      await (await deleteJson(app, updatePath, { code: page.credentials.editCode })).json(),
+    ).toEqual({ error: 'expectedVersion is required' });
+    const badDeleteVersion = await deleteJson(app, updatePath, {
+      code: page.credentials.editCode,
+      expectedVersion: 0,
+    });
+    expect(badDeleteVersion.status).toBe(400);
+    expect(await badDeleteVersion.json()).toEqual({
+      error: 'expectedVersion must be a positive integer',
+    });
+    expect(
+      await (
+        await deleteJson(app, '/api/pages/missingpage1', {
+          code: page.credentials.editCode,
+          expectedVersion: 1,
+        })
+      ).json(),
+    ).toEqual({ error: 'Page not found' });
+    const wrongDeleteCode = await deleteJson(app, updatePath, {
+      code: 'wrong-code',
+      expectedVersion: 1,
+    });
+    expect(wrongDeleteCode.status).toBe(401);
+    expect(await wrongDeleteCode.json()).toEqual({ error: 'Invalid credentials' });
+  });
+
+  it('rejects stale updates and serializes concurrent edits', async () => {
+    const page = await publishPage({ title: 'Start', markdown: '# Start' });
+    const ahead = await patchJson(app, `/api/pages/${page.slug}`, {
+      code: page.credentials.editCode,
+      expectedVersion: 2,
+      title: 'Ahead',
+    });
+    expect(ahead.status).toBe(409);
+    expect(await ahead.json()).toEqual({ error: 'Page was modified concurrently' });
+
+    const edit = (title: string, markdown: string) =>
+      patchJson(app, `/api/pages/${page.slug}`, {
+        code: page.credentials.editCode,
+        expectedVersion: 1,
+        title,
+        markdown,
+      });
+
+    const responses = await Promise.all([edit('First', '# First'), edit('Second', '# Second')]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    const winner = responses.find((response) => response.status === 200)!;
+    const loser = responses.find((response) => response.status === 409)!;
+    expect(await loser.json()).toEqual({ error: 'Page was modified concurrently' });
+    const winnerPage = await winner.json();
+    expect(winnerPage.version).toBe(2);
+    expect(await (await app.request(`/api/pages/${page.slug}`)).json()).toEqual(winnerPage);
+
+    const stale = await patchJson(app, `/api/pages/${page.slug}`, {
+      code: page.credentials.modifyCode,
+      expectedVersion: 1,
+      title: 'Stale',
+    });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ error: 'Page was modified concurrently' });
+  });
+
+  it('deletes pages with the edit code and version checks, freeing the slug', async () => {
+    const page = await publishPage({ title: 'Delete me', markdown: '# Delete' });
+    await patchJson(app, `/api/pages/${page.slug}`, {
+      code: page.credentials.editCode,
+      expectedVersion: 1,
+      slug: 'delete-me',
+    });
+
+    const stale = await deleteJson(app, '/api/pages/delete-me', {
+      code: page.credentials.editCode,
+      expectedVersion: 1,
+    });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ error: 'Page was modified concurrently' });
+    expect((await app.request('/api/pages/delete-me')).status).toBe(200);
+
+    const modifyDelete = await deleteJson(app, '/api/pages/delete-me', {
+      code: page.credentials.modifyCode,
+      expectedVersion: 2,
+    });
+    expect(modifyDelete.status).toBe(403);
+    expect(await modifyDelete.json()).toEqual({ error: 'Edit code required to delete page' });
+    expect((await app.request('/api/pages/delete-me')).status).toBe(200);
+
+    const deleted = await deleteJson(app, '/api/pages/delete-me', {
+      code: page.credentials.editCode,
+      expectedVersion: 2,
+    });
+    expect(deleted.status).toBe(204);
+    expect(await deleted.text()).toBe('');
+    expect((await app.request('/api/pages/delete-me')).status).toBe(404);
+    expect((await app.request('/p/delete-me')).status).toBe(404);
+    const verify = await postJson(app, '/api/pages/delete-me/credentials/verify', {
+      code: page.credentials.editCode,
+    });
+    expect(verify.status).toBe(404);
+
+    const replacement = await publishPage({ title: 'Replacement', markdown: 'New' });
+    const reuse = await patchJson(app, `/api/pages/${replacement.slug}`, {
+      code: replacement.credentials.editCode,
+      expectedVersion: 1,
+      slug: 'delete-me',
+    });
+    expect(reuse.status).toBe(200);
+    expect((await app.request('/api/pages/delete-me')).status).toBe(200);
+  });
+
+  it('deletes concurrently at most once', async () => {
+    const page = await publishPage();
+    const remove = () =>
+      deleteJson(app, `/api/pages/${page.slug}`, {
+        code: page.credentials.editCode,
+        expectedVersion: 1,
+      });
+    const responses = await Promise.all([remove(), remove()]);
+
+    expect(responses.map((response) => response.status).sort()).toEqual([204, 404]);
+    expect((await app.request(`/api/pages/${page.slug}`)).status).toBe(404);
   });
 });
 
@@ -760,6 +1284,49 @@ describe('credential rate limiting', () => {
 
     now += 60_000;
     expect((await verify(page.credentials.modifyCode)).status).toBe(200);
+  });
+
+  it('shares the credential bucket with edits and deletions', async () => {
+    const limitedApp = createApp({
+      clientDir,
+      pages,
+      publishRateLimit: createPublishRateLimit({ limit: 1000 }),
+      credentialRateLimit: createCredentialRateLimit({
+        limit: 3,
+        windowMs: 60_000,
+        now: () => 1_000,
+        clientKey: () => 'shared-client',
+      }),
+    });
+    const first = await (
+      await postJson(limitedApp, '/api/pages', { title: 'First', markdown: 'Body' })
+    ).json();
+    const second = await (
+      await postJson(limitedApp, '/api/pages', { title: 'Second', markdown: 'Body' })
+    ).json();
+
+    const edited = await patchJson(limitedApp, `/api/pages/${first.slug}`, {
+      code: first.credentials.editCode,
+      expectedVersion: 1,
+      title: 'Edited',
+    });
+    expect(edited.status).toBe(200);
+    const deleted = await deleteJson(limitedApp, `/api/pages/${first.slug}`, {
+      code: first.credentials.editCode,
+      expectedVersion: 2,
+    });
+    expect(deleted.status).toBe(204);
+    const verify = await postJson(limitedApp, `/api/pages/${second.slug}/credentials/verify`, {
+      code: 'wrong-code',
+    });
+    expect(verify.status).toBe(401);
+
+    const limited = await deleteJson(limitedApp, `/api/pages/${second.slug}`, {
+      code: second.credentials.editCode,
+      expectedVersion: 1,
+    });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBe('60');
   });
 });
 

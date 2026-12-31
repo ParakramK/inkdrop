@@ -47,26 +47,62 @@ curl -X POST http://127.0.0.1:3000/api/pages \
   `{ "slug", "title", "url", "credentials": { "editCode", "modifyCode" } }`, and sets `Location`.
   A missing or blank title becomes `Untitled`. Credentials are returned only at creation, on
   rotation, and on claim; those responses are marked `Cache-Control: no-store`.
-- `GET /api/pages/:slug` returns `{ "slug", "title", "markdown", "createdAt" }` with no credentials
-  or hashes.
+- `GET /api/pages/:slug` returns `{ "slug", "title", "markdown", "createdAt", "updatedAt", "version" }`
+  with no credentials or hashes.
 - `GET /p/:slug` returns the rendered public page, or a `404` page for unknown slugs.
 
 Limits: title 120 Unicode characters; Markdown 100 KiB; request body 616 KiB. Raw HTML in Markdown is
 escaped, so published content cannot inject markup or scripts.
 
 Anonymous publishing is rate limited in-process to 30 requests per minute per client socket,
-returning `429` with `Retry-After`. Credential verification, claiming, rotation, and revocation share
-a separate in-process limit of 20 requests per minute per client socket. Buckets reset on restart and
-proxies share the socket address, so multi-instance or proxied deployments should also apply edge
-rate limiting.
+returning `429` with `Retry-After`. Credential operations (verification, claiming, rotation,
+revocation) and page edits/deletions share a separate in-process limit of 20 requests per minute per
+client socket. Buckets reset on restart and proxies share the socket address, so multi-instance or
+proxied deployments should also apply edge rate limiting.
+
+## Editing, deleting, and custom slugs
+
+`PATCH /api/pages/:slug` updates any of `title`, `markdown`, and `slug`. `DELETE /api/pages/:slug`
+deletes the page and frees its slug. Both require a JSON body containing `code` and the page's
+current `expectedVersion`:
+
+```sh
+# Edit content with either the modify or edit code
+curl -X PATCH http://127.0.0.1:3000/api/pages/<slug> \
+  -H 'Content-Type: application/json' \
+  -d '{"code":"<code>","expectedVersion":1,"title":"Updated","markdown":"# Updated"}'
+
+# Change the slug with the edit code (3-64 lowercase letters, numbers, or single hyphens)
+curl -X PATCH http://127.0.0.1:3000/api/pages/<slug> \
+  -H 'Content-Type: application/json' \
+  -d '{"code":"<edit-code>","expectedVersion":2,"slug":"my-custom-slug"}'
+
+# Delete the page with the edit code
+curl -X DELETE http://127.0.0.1:3000/api/pages/<slug> \
+  -H 'Content-Type: application/json' \
+  -d '{"code":"<edit-code>","expectedVersion":3}'
+```
+
+Successful updates return `200` with the updated page (including the incremented `version` and new
+`updatedAt`), and deleting returns `204`. Both codes can edit title and Markdown; changing the slug or
+deleting requires the edit code (`403` otherwise). Wrong codes return `401`; unknown pages return
+`404`. A stale `expectedVersion` or an already-taken custom slug returns `409`. Updates and deletes
+are conditional single-statement writes, so concurrent edits, slug changes, and deletions cannot
+overwrite each other. Renaming keeps credentials attached at the new slug; the old slug stops
+resolving.
+
+A blank updated title becomes `Untitled`; `markdown` must be a non-empty string within the same
+limits as publishing. At least one of `title`, `markdown`, or `slug` is required for an update.
 
 ## Edit and modify credentials
 
 Each page has two independent 24-character base64url codes (144 bits of randomness). Only salted
 `scrypt` hashes are stored:
 
-- **Edit code** grants full control: verify, rotate, and revoke credentials.
-- **Modify code** has the content-editing role; it cannot manage credentials.
+- **Edit code** grants full control: edit content, change the slug, delete the page, verify, rotate,
+  and revoke credentials.
+- **Modify code** can edit title and content, but cannot change the slug, delete, or manage
+  credentials.
 
 The UI shows both codes once after publishing. Credential endpoints accept JSON and return generic
 `Invalid credentials` errors on wrong codes:
@@ -113,17 +149,19 @@ Storage sits behind a `PageStore` interface with two adapters:
   `D1_ACCOUNT_ID`, `D1_DATABASE_ID`, and `D1_API_TOKEN`. If only some are set, startup fails. D1
   requests time out after 10 seconds.
 
-Apply the migrations to D1 in order before using it; `0002` adds credential hash columns and
-preserves existing rows:
+Apply the migrations to D1 in order before using it; `0002` adds credential hash columns and `0003`
+adds page versions and `updated_at`, preserving and backfilling existing rows:
 
 ```sh
 wrangler d1 execute <database-name> --remote --file=migrations/0001_create_pages.sql
 wrangler d1 execute <database-name> --remote --file=migrations/0002_add_page_credentials.sql
+wrangler d1 execute <database-name> --remote --file=migrations/0003_add_page_versions.sql
 ```
 
 The migration files and local schema must stay in sync. Existing local SQLite files are upgraded
-automatically with missing credential columns. Pre-credential pages have empty hashes and no working
-code until claimed with `POST /api/pages/:slug/credentials/claim`.
+automatically with missing columns; existing rows receive `updated_at = created_at` and `version = 1`.
+Pre-credential pages have empty hashes and no working code until claimed with
+`POST /api/pages/:slug/credentials/claim`.
 
 ## Quality checks
 

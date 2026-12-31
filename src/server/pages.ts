@@ -9,6 +9,8 @@ export type Page = {
   title: string;
   markdown: string;
   createdAt: string;
+  updatedAt: string;
+  version: number;
 };
 
 export type PageCredentials = {
@@ -30,6 +32,15 @@ export type CreatePageInput = {
   markdown: string;
 };
 
+export type UpdatePageInput = {
+  slug: string;
+  title: string;
+  markdown: string;
+  updatedAt: string;
+  expectedVersion: number;
+  expectedCreatedAt: string;
+};
+
 export interface PageStore {
   create(input: CreatePageInput): Promise<CreatedPage>;
   findBySlug(slug: string): Promise<Page | undefined>;
@@ -39,12 +50,17 @@ export interface PageStore {
     expected: Partial<CredentialHashes>,
     next: Partial<CredentialHashes>,
   ): Promise<boolean>;
+  update(slug: string, input: UpdatePageInput): Promise<boolean>;
+  delete(slug: string, expectedVersion: number, expectedCreatedAt: string): Promise<boolean>;
 }
 
-const SLUG_PATTERN = /^[A-Za-z0-9_-]{12}$/;
+const SLUG_PATTERN = /^[A-Za-z0-9_-]{3,64}$/;
+const CUSTOM_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MIN_SLUG_LENGTH = 3;
+const MAX_SLUG_LENGTH = 64;
 const MAX_SLUG_ATTEMPTS = 5;
 
-// Keep in sync with migrations/0001_create_pages.sql and 0002_add_page_credentials.sql.
+// Keep in sync with migrations/0001_create_pages.sql, 0002, and 0003.
 const CREATE_PAGES_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS pages (
     slug TEXT PRIMARY KEY,
@@ -52,18 +68,33 @@ const CREATE_PAGES_TABLE_SQL = `
     markdown TEXT NOT NULL,
     created_at TEXT NOT NULL,
     edit_code_hash TEXT NOT NULL DEFAULT '',
-    modify_code_hash TEXT NOT NULL DEFAULT ''
+    modify_code_hash TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    version INTEGER NOT NULL DEFAULT 1
   )
 `;
 const INSERT_PAGE_SQL = `
-  INSERT INTO pages (slug, title, markdown, created_at, edit_code_hash, modify_code_hash)
-  VALUES (?, ?, ?, ?, ?, ?)
+  INSERT INTO pages (
+    slug, title, markdown, created_at, edit_code_hash, modify_code_hash, updated_at, version
+  )
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(slug) DO NOTHING
 `;
 const SELECT_PAGE_SQL = `
-  SELECT slug, title, markdown, created_at AS createdAt
+  SELECT slug, title, markdown, created_at AS createdAt,
+    COALESCE(NULLIF(updated_at, ''), created_at) AS updatedAt, version
   FROM pages
   WHERE slug = ?
+`;
+const UPDATE_PAGE_SQL = `
+  UPDATE pages
+  SET slug = ?, title = ?, markdown = ?, updated_at = ?, version = version + 1
+  WHERE slug = ? AND version = ? AND created_at = ?
+    AND (slug = ? OR NOT EXISTS (SELECT 1 FROM pages WHERE slug = ?))
+`;
+const DELETE_PAGE_SQL = `
+  DELETE FROM pages
+  WHERE slug = ? AND version = ? AND created_at = ?
 `;
 const SELECT_CREDENTIAL_HASHES_SQL = `
   SELECT edit_code_hash AS editCodeHash, modify_code_hash AS modifyCodeHash
@@ -78,6 +109,14 @@ const CREDENTIAL_KEYS = Object.keys(CREDENTIAL_COLUMNS) as (keyof CredentialHash
 
 export function isValidSlug(value: string): boolean {
   return SLUG_PATTERN.test(value);
+}
+
+export function isValidCustomSlug(value: string): boolean {
+  return (
+    value.length >= MIN_SLUG_LENGTH &&
+    value.length <= MAX_SLUG_LENGTH &&
+    CUSTOM_SLUG_PATTERN.test(value)
+  );
 }
 
 function buildCredentialUpdate(
@@ -133,6 +172,8 @@ async function createPageWithUniqueSlug(
         title: input.title,
         markdown: input.markdown,
         createdAt,
+        updatedAt: createdAt,
+        version: 1,
         credentials,
       };
     }
@@ -140,7 +181,7 @@ async function createPageWithUniqueSlug(
   throw new Error('Could not allocate a unique slug');
 }
 
-function ensureCredentialColumns(db: DatabaseSync): void {
+function ensurePageColumns(db: DatabaseSync): void {
   db.exec('BEGIN IMMEDIATE');
   try {
     const columns = new Set(
@@ -148,16 +189,19 @@ function ensureCredentialColumns(db: DatabaseSync): void {
         (column) => column.name,
       ),
     );
-    if (columns.has('edit_code_hash') && columns.has('modify_code_hash')) {
-      db.exec('COMMIT');
-      return;
-    }
     if (!columns.has('edit_code_hash')) {
       db.exec("ALTER TABLE pages ADD COLUMN edit_code_hash TEXT NOT NULL DEFAULT ''");
     }
     if (!columns.has('modify_code_hash')) {
       db.exec("ALTER TABLE pages ADD COLUMN modify_code_hash TEXT NOT NULL DEFAULT ''");
     }
+    if (!columns.has('updated_at')) {
+      db.exec("ALTER TABLE pages ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
+    }
+    if (!columns.has('version')) {
+      db.exec('ALTER TABLE pages ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
+    }
+    db.exec("UPDATE pages SET updated_at = created_at WHERE updated_at = ''");
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -175,7 +219,7 @@ export function openDatabase(path: string): DatabaseSync {
     db.exec('PRAGMA journal_mode = WAL;');
   }
   db.exec(CREATE_PAGES_TABLE_SQL);
-  ensureCredentialColumns(db);
+  ensurePageColumns(db);
   return db;
 }
 
@@ -186,6 +230,8 @@ export function createSqlitePageStore(
   const insert = db.prepare(INSERT_PAGE_SQL);
   const select = db.prepare(SELECT_PAGE_SQL);
   const selectHashes = db.prepare(SELECT_CREDENTIAL_HASHES_SQL);
+  const updatePage = db.prepare(UPDATE_PAGE_SQL);
+  const deletePage = db.prepare(DELETE_PAGE_SQL);
 
   return {
     create(input) {
@@ -200,6 +246,8 @@ export function createSqlitePageStore(
             createdAt,
             editCodeHash,
             modifyCodeHash,
+            createdAt,
+            1,
           );
           return Number(result.changes) > 0;
         },
@@ -210,7 +258,16 @@ export function createSqlitePageStore(
         return undefined;
       }
       const row = select.get(slug) as Page | undefined;
-      return row ? { ...row } : undefined;
+      return row
+        ? {
+            slug: String(row.slug),
+            title: String(row.title),
+            markdown: String(row.markdown),
+            createdAt: String(row.createdAt),
+            updatedAt: String(row.updatedAt || row.createdAt),
+            version: Number(row.version),
+          }
+        : undefined;
     },
     async getCredentialHashes(slug) {
       if (!isValidSlug(slug)) {
@@ -230,6 +287,30 @@ export function createSqlitePageStore(
       }
       const update = buildCredentialUpdate(slug, expected, next);
       const result = db.prepare(update.sql).run(...update.params);
+      return Number(result.changes) > 0;
+    },
+    async update(slug, input) {
+      if (!isValidSlug(slug) || !isValidSlug(input.slug)) {
+        return false;
+      }
+      const result = updatePage.run(
+        input.slug,
+        input.title,
+        input.markdown,
+        input.updatedAt,
+        slug,
+        input.expectedVersion,
+        input.expectedCreatedAt,
+        input.slug,
+        input.slug,
+      );
+      return Number(result.changes) > 0;
+    },
+    async delete(slug, expectedVersion, expectedCreatedAt) {
+      if (!isValidSlug(slug)) {
+        return false;
+      }
+      const result = deletePage.run(slug, expectedVersion, expectedCreatedAt);
       return Number(result.changes) > 0;
     },
   };
@@ -266,7 +347,7 @@ export function createD1PageStore({
 }: D1Config): PageStore {
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/d1/database/${encodeURIComponent(databaseId)}/query`;
 
-  async function query(sql: string, params: string[]): Promise<D1QueryResult> {
+  async function query(sql: string, params: (string | number)[]): Promise<D1QueryResult> {
     const response = await fetchImpl(endpoint, {
       method: 'POST',
       headers: {
@@ -302,6 +383,8 @@ export function createD1PageStore({
             createdAt,
             editCodeHash,
             modifyCodeHash,
+            createdAt,
+            1,
           ]);
           return (result.meta?.changes ?? 0) > 0;
         },
@@ -321,6 +404,8 @@ export function createD1PageStore({
         title: String(row.title),
         markdown: String(row.markdown),
         createdAt: String(row.createdAt),
+        updatedAt: String(row.updatedAt || row.createdAt),
+        version: Number(row.version),
       };
     },
     async getCredentialHashes(slug) {
@@ -343,6 +428,30 @@ export function createD1PageStore({
       }
       const update = buildCredentialUpdate(slug, expected, next);
       const result = await query(update.sql, update.params);
+      return (result.meta?.changes ?? 0) > 0;
+    },
+    async update(slug, input) {
+      if (!isValidSlug(slug) || !isValidSlug(input.slug)) {
+        return false;
+      }
+      const result = await query(UPDATE_PAGE_SQL, [
+        input.slug,
+        input.title,
+        input.markdown,
+        input.updatedAt,
+        slug,
+        input.expectedVersion,
+        input.expectedCreatedAt,
+        input.slug,
+        input.slug,
+      ]);
+      return (result.meta?.changes ?? 0) > 0;
+    },
+    async delete(slug, expectedVersion, expectedCreatedAt) {
+      if (!isValidSlug(slug)) {
+        return false;
+      }
+      const result = await query(DELETE_PAGE_SQL, [slug, expectedVersion, expectedCreatedAt]);
       return (result.meta?.changes ?? 0) > 0;
     },
   };
