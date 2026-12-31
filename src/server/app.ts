@@ -13,7 +13,14 @@ import {
   type CredentialRole,
 } from './credentials';
 import { renderNotFoundPage, renderPublicPage } from './markdown';
-import type { CredentialHashes, PageCredentials, PageStore } from './pages';
+import {
+  isValidCustomSlug,
+  isValidSlug,
+  type CredentialHashes,
+  type Page,
+  type PageCredentials,
+  type PageStore,
+} from './pages';
 import { createCredentialRateLimit, createPublishRateLimit } from './rate-limit';
 
 type AppOptions = {
@@ -31,6 +38,25 @@ type PublishInput = {
 type PublishParseResult =
   { ok: true; value: PublishInput } | { ok: false; status: 400 | 413; error: string };
 
+type UpdateInput = {
+  code: string;
+  expectedVersion: number;
+  title?: string;
+  markdown?: string;
+  slug?: string;
+};
+
+type DeleteInput = {
+  code: string;
+  expectedVersion: number;
+};
+
+type UpdateParseResult =
+  { ok: true; value: UpdateInput } | { ok: false; status: 400 | 413; error: string };
+
+type DeleteParseResult =
+  { ok: true; value: DeleteInput } | { ok: false; status: 400; error: string };
+
 type CredentialRoleInput = CredentialRole | 'both';
 
 type ValidationResult<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -42,6 +68,7 @@ const DEFAULT_TITLE = 'Untitled';
 const MAX_JSON_BODY_BYTES = MAX_MARKDOWN_BYTES * 6 + 16 * 1024;
 const MAX_CREDENTIAL_BODY_BYTES = 4 * 1024;
 const MAX_CREDENTIAL_LENGTH = 256;
+const CUSTOM_SLUG_ERROR = 'slug must be 3-64 lowercase letters, numbers, or single hyphens';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -145,6 +172,112 @@ function credentialRoles(role: CredentialRoleInput): { edit: boolean; modify: bo
   };
 }
 
+function parseExpectedVersion(value: unknown): ValidationResult<number> {
+  if (value === undefined) {
+    return { ok: false, error: 'expectedVersion is required' };
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    return { ok: false, error: 'expectedVersion must be a positive integer' };
+  }
+  return { ok: true, value };
+}
+
+function parseUpdateInput(body: unknown): UpdateParseResult {
+  if (!isRecord(body)) {
+    return { ok: false, status: 400, error: 'Request body must be a JSON object' };
+  }
+  const code = parseCredentialCode(body.code, 'code');
+  if (!code.ok) {
+    return { ok: false, status: 400, error: code.error };
+  }
+  const expectedVersion = parseExpectedVersion(body.expectedVersion);
+  if (!expectedVersion.ok) {
+    return { ok: false, status: 400, error: expectedVersion.error };
+  }
+
+  const value: UpdateInput = { code: code.value, expectedVersion: expectedVersion.value };
+
+  if (body.title !== undefined) {
+    if (body.title !== null && typeof body.title !== 'string') {
+      return { ok: false, status: 400, error: 'title must be a string' };
+    }
+    const title = (typeof body.title === 'string' ? body.title.trim() : '') || DEFAULT_TITLE;
+    if ([...title].length > MAX_TITLE_LENGTH) {
+      return {
+        ok: false,
+        status: 400,
+        error: `title must be at most ${MAX_TITLE_LENGTH} characters`,
+      };
+    }
+    value.title = title;
+  }
+
+  if (body.markdown !== undefined) {
+    if (typeof body.markdown !== 'string') {
+      return { ok: false, status: 400, error: 'markdown must be a string' };
+    }
+    if (body.markdown.trim().length === 0) {
+      return { ok: false, status: 400, error: 'markdown cannot be empty' };
+    }
+    if (Buffer.byteLength(body.markdown, 'utf8') > MAX_MARKDOWN_BYTES) {
+      return {
+        ok: false,
+        status: 413,
+        error: `markdown must be at most ${MAX_MARKDOWN_BYTES} bytes`,
+      };
+    }
+    value.markdown = body.markdown;
+  }
+
+  if (body.slug !== undefined) {
+    if (typeof body.slug !== 'string') {
+      return { ok: false, status: 400, error: 'slug must be a string' };
+    }
+    const slug = body.slug.trim();
+    if (!isValidSlug(slug)) {
+      return { ok: false, status: 400, error: CUSTOM_SLUG_ERROR };
+    }
+    value.slug = slug;
+  }
+
+  if (value.title === undefined && value.markdown === undefined && value.slug === undefined) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'At least one of title, markdown, or slug is required',
+    };
+  }
+  return { ok: true, value };
+}
+
+function parseDeleteInput(body: unknown): DeleteParseResult {
+  if (!isRecord(body)) {
+    return { ok: false, status: 400, error: 'Request body must be a JSON object' };
+  }
+  const code = parseCredentialCode(body.code, 'code');
+  if (!code.ok) {
+    return { ok: false, status: 400, error: code.error };
+  }
+  const expectedVersion = parseExpectedVersion(body.expectedVersion);
+  if (!expectedVersion.ok) {
+    return { ok: false, status: 400, error: expectedVersion.error };
+  }
+  return { ok: true, value: { code: code.value, expectedVersion: expectedVersion.value } };
+}
+
+async function resolveCredentialRole(
+  hashes: CredentialHashes,
+  code: string,
+): Promise<CredentialRole | undefined> {
+  if (hashes.editCodeHash && (await verifyCredential(code, hashes.editCodeHash))) {
+    return 'edit';
+  }
+  if (hashes.modifyCodeHash && (await verifyCredential(code, hashes.modifyCodeHash))) {
+    return 'modify';
+  }
+  return undefined;
+}
+
 export function createApp({
   clientDir,
   pages,
@@ -154,6 +287,10 @@ export function createApp({
   const app = new Hono();
   const credentialBodyLimit = bodyLimit({
     maxSize: MAX_CREDENTIAL_BODY_BYTES,
+    onError: (c) => c.json({ error: 'Request body is too large' }, 413),
+  });
+  const pageBodyLimit = bodyLimit({
+    maxSize: MAX_JSON_BODY_BYTES,
     onError: (c) => c.json({ error: 'Request body is too large' }, 413),
   });
 
@@ -203,38 +340,30 @@ export function createApp({
 
   app.get('/api/health', (c) => c.json({ status: 'ok', name: 'inkdrop' }));
 
-  app.post(
-    '/api/pages',
-    publishRateLimit,
-    bodyLimit({
-      maxSize: MAX_JSON_BODY_BYTES,
-      onError: (c) => c.json({ error: 'Request body is too large' }, 413),
-    }),
-    async (c) => {
-      const json = await readJsonBody(c);
-      if (!json.ok) {
-        return c.json({ error: json.error }, json.status);
-      }
+  app.post('/api/pages', publishRateLimit, pageBodyLimit, async (c) => {
+    const json = await readJsonBody(c);
+    if (!json.ok) {
+      return c.json({ error: json.error }, json.status);
+    }
 
-      const parsed = parsePublishInput(json.body);
-      if (!parsed.ok) {
-        return c.json({ error: parsed.error }, parsed.status);
-      }
+    const parsed = parsePublishInput(json.body);
+    if (!parsed.ok) {
+      return c.json({ error: parsed.error }, parsed.status);
+    }
 
-      const page = await pages.create(parsed.value);
-      c.header('Location', `/p/${page.slug}`);
-      c.header('Cache-Control', 'no-store');
-      return c.json(
-        {
-          slug: page.slug,
-          title: page.title,
-          url: `/p/${page.slug}`,
-          credentials: page.credentials,
-        },
-        201,
-      );
-    },
-  );
+    const page = await pages.create(parsed.value);
+    c.header('Location', `/p/${page.slug}`);
+    c.header('Cache-Control', 'no-store');
+    return c.json(
+      {
+        slug: page.slug,
+        title: page.title,
+        url: `/p/${page.slug}`,
+        credentials: page.credentials,
+      },
+      201,
+    );
+  });
 
   app.get('/api/pages/:slug', async (c) => {
     const page = await pages.findBySlug(c.req.param('slug'));
@@ -242,6 +371,116 @@ export function createApp({
       return c.json({ error: 'Page not found' }, 404);
     }
     return c.json(page);
+  });
+
+  app.patch('/api/pages/:slug', credentialRateLimit, pageBodyLimit, async (c) => {
+    const json = await readJsonBody(c);
+    if (!json.ok) {
+      return c.json({ error: json.error }, json.status);
+    }
+    const parsed = parseUpdateInput(json.body);
+    if (!parsed.ok) {
+      return c.json({ error: parsed.error }, parsed.status);
+    }
+
+    const slug = c.req.param('slug');
+    const [page, hashes] = await Promise.all([
+      pages.findBySlug(slug),
+      pages.getCredentialHashes(slug),
+    ]);
+    if (!page || !hashes) {
+      return c.json({ error: 'Page not found' }, 404);
+    }
+    const slugChanged = parsed.value.slug !== undefined && parsed.value.slug !== page.slug;
+    if (slugChanged && !isValidCustomSlug(parsed.value.slug!)) {
+      return c.json({ error: CUSTOM_SLUG_ERROR }, 400);
+    }
+    const role = await resolveCredentialRole(hashes, parsed.value.code);
+    if (!role) {
+      return c.json({ error: 'Invalid credentials' }, 401);
+    }
+    if (slugChanged && role !== 'edit') {
+      return c.json({ error: 'Edit code required to change slug' }, 403);
+    }
+    if (page.version !== parsed.value.expectedVersion) {
+      return c.json({ error: 'Page was modified concurrently' }, 409);
+    }
+
+    const nextSlug = parsed.value.slug ?? page.slug;
+    const title = parsed.value.title ?? page.title;
+    const markdown = parsed.value.markdown ?? page.markdown;
+    const updatedAt = new Date().toISOString();
+    const updated = await pages.update(slug, {
+      slug: nextSlug,
+      title,
+      markdown,
+      updatedAt,
+      expectedVersion: parsed.value.expectedVersion,
+      expectedCreatedAt: page.createdAt,
+    });
+    if (!updated) {
+      const current = await pages.findBySlug(slug);
+      if (!current) {
+        return c.json({ error: 'Page was modified concurrently' }, 409);
+      }
+      if (
+        current.createdAt !== page.createdAt ||
+        current.version !== parsed.value.expectedVersion
+      ) {
+        return c.json({ error: 'Page was modified concurrently' }, 409);
+      }
+      if (nextSlug !== slug && (await pages.findBySlug(nextSlug))) {
+        return c.json({ error: 'Slug already taken' }, 409);
+      }
+      return c.json({ error: 'Page was modified concurrently' }, 409);
+    }
+
+    const updatedPage: Page = {
+      slug: nextSlug,
+      title,
+      markdown,
+      createdAt: page.createdAt,
+      updatedAt,
+      version: parsed.value.expectedVersion + 1,
+    };
+    return c.json(updatedPage);
+  });
+
+  app.delete('/api/pages/:slug', credentialRateLimit, credentialBodyLimit, async (c) => {
+    const json = await readJsonBody(c);
+    if (!json.ok) {
+      return c.json({ error: json.error }, json.status);
+    }
+    const parsed = parseDeleteInput(json.body);
+    if (!parsed.ok) {
+      return c.json({ error: parsed.error }, parsed.status);
+    }
+
+    const slug = c.req.param('slug');
+    const [page, hashes] = await Promise.all([
+      pages.findBySlug(slug),
+      pages.getCredentialHashes(slug),
+    ]);
+    if (!page || !hashes) {
+      return c.json({ error: 'Page not found' }, 404);
+    }
+    const role = await resolveCredentialRole(hashes, parsed.value.code);
+    if (!role) {
+      return c.json({ error: 'Invalid credentials' }, 401);
+    }
+    if (role !== 'edit') {
+      return c.json({ error: 'Edit code required to delete page' }, 403);
+    }
+
+    const deleted = await pages.delete(slug, parsed.value.expectedVersion, page.createdAt);
+    if (!deleted) {
+      const current = await pages.findBySlug(slug);
+      if (!current) {
+        return c.json({ error: 'Page not found' }, 404);
+      }
+      return c.json({ error: 'Page was modified concurrently' }, 409);
+    }
+    return c.body(null, 204);
   });
 
   app.post(
@@ -263,15 +502,7 @@ export function createApp({
         return c.json({ error: 'Page not found' }, 404);
       }
 
-      let role: CredentialRole | undefined;
-      if (hashes.editCodeHash && (await verifyCredential(parsed.value.code, hashes.editCodeHash))) {
-        role = 'edit';
-      } else if (
-        hashes.modifyCodeHash &&
-        (await verifyCredential(parsed.value.code, hashes.modifyCodeHash))
-      ) {
-        role = 'modify';
-      }
+      const role = await resolveCredentialRole(hashes, parsed.value.code);
       if (!role) {
         return c.json({ error: 'Invalid credentials' }, 401);
       }
