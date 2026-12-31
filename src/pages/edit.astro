@@ -1,0 +1,570 @@
+---
+import '../styles/global.css';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="inkdrop — edit a published Markdown page." />
+    <title>Edit a page — inkdrop</title>
+  </head>
+  <body>
+    <main class="mx-auto grid min-h-screen max-w-3xl content-center gap-8 px-6 py-12">
+      <header class="grid gap-3">
+        <p class="m-0 text-sm leading-normal font-bold tracking-[0.12em] uppercase">
+          <a
+            href="/"
+            class="text-brand-text decoration-2 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          >
+            inkdrop
+          </a>
+        </p>
+        <h1 class="m-0 font-serif text-[clamp(2.25rem,6vw,4rem)] leading-[1.08] font-medium tracking-[-0.03em]">
+          Edit a page.
+        </h1>
+        <p class="m-0 text-muted">
+          Enter the page slug to load it, then use your edit or modify code to save or delete. No
+          account needed.
+        </p>
+      </header>
+
+      <form
+        id="load-form"
+        class="grid gap-5 rounded-[0.875rem] border border-line bg-card p-6 shadow-card"
+        novalidate
+      >
+        <div class="grid gap-5 [@media(min-width:38rem)]:grid-cols-2">
+          <div class="grid gap-[0.4rem]">
+            <label for="slug" class="text-sm leading-normal font-semibold">
+              Page slug
+            </label>
+            <input
+              id="slug"
+              name="slug"
+              type="text"
+              maxlength="64"
+              placeholder="my-first-page"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              aria-describedby="load-error edit-error"
+              class="w-full rounded-lg border border-field-line bg-field px-3 py-[0.65rem] font-mono text-[0.9rem] text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            />
+          </div>
+
+          <div class="grid gap-[0.4rem]">
+            <label for="code" class="text-sm leading-normal font-semibold">
+              Edit or modify code
+            </label>
+            <input
+              id="code"
+              name="code"
+              type="text"
+              maxlength="256"
+              placeholder="Paste your code"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              aria-describedby="code-hint load-error edit-error"
+              class="w-full rounded-lg border border-field-line bg-field px-3 py-[0.65rem] font-mono text-[0.9rem] text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            />
+          </div>
+        </div>
+
+        <p id="code-hint" class="m-0 text-[0.8rem] text-subtle">
+          Either code edits title and Markdown. The edit code also changes the slug and deletes the
+          page.
+        </p>
+        <p id="load-error" class="m-0 text-[0.9rem] text-error" role="alert" hidden></p>
+
+        <div class="flex items-center justify-end">
+          <button
+            id="load-button"
+            type="submit"
+            class="cursor-pointer rounded-lg border border-brand-border bg-brand-bg px-5 py-[0.65rem] font-semibold text-white hover:bg-brand-bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-wait disabled:opacity-70"
+          >
+            Load page
+          </button>
+        </div>
+      </form>
+
+      <p
+        id="page-status"
+        class="m-0 text-sm leading-normal text-muted focus-visible:outline-none"
+        role="status"
+        aria-live="polite"
+        tabindex="-1"
+      ></p>
+
+      <section
+        id="editor-section"
+        class="grid gap-5 rounded-[0.875rem] border border-line bg-card p-6 shadow-card"
+        aria-labelledby="editor-heading"
+        hidden
+      >
+        <div class="grid gap-1">
+          <h2 id="editor-heading" class="m-0 font-serif text-2xl font-medium" tabindex="-1">
+            Page content
+          </h2>
+          <p id="page-meta" class="m-0 text-sm leading-normal text-muted"></p>
+        </div>
+
+        <form id="editor-form" class="grid gap-5" novalidate>
+          <div class="grid gap-[0.4rem]">
+            <label for="title" class="text-sm leading-normal font-semibold">
+              Title <span class="ml-1 font-normal text-subtle">optional</span>
+            </label>
+            <input
+              id="title"
+              name="title"
+              type="text"
+              placeholder="Untitled"
+              autocomplete="off"
+              aria-describedby="edit-error"
+              class="w-full rounded-lg border border-field-line bg-field px-3 py-[0.65rem] text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            />
+          </div>
+
+          <div class="grid gap-[0.4rem]">
+            <label id="markdown-label" class="text-sm leading-normal font-semibold">
+              Markdown <span class="ml-1 font-normal text-subtle">required</span>
+            </label>
+            <div id="markdown-editor"></div>
+          </div>
+
+          <p id="edit-error" class="m-0 text-[0.9rem] text-error" role="alert" hidden></p>
+
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div class="flex flex-wrap items-center gap-4">
+              <a
+                id="public-link"
+                class="text-sm font-semibold break-all text-brand-text underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                href="/"
+                target="_blank"
+                rel="noreferrer"
+              ></a>
+              <button
+                id="reload-button"
+                type="button"
+                class="cursor-pointer rounded-lg border border-line bg-transparent px-4 py-[0.65rem] text-sm font-semibold text-ink hover:bg-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-wait disabled:opacity-70"
+                hidden
+              >
+                Reload latest
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+              <button
+                id="delete-button"
+                type="button"
+                class="cursor-pointer rounded-lg border border-line bg-transparent px-4 py-[0.65rem] font-semibold text-error hover:bg-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-wait disabled:opacity-70"
+              >
+                Delete
+              </button>
+              <button
+                id="save-button"
+                type="submit"
+                class="cursor-pointer rounded-lg border border-brand-border bg-brand-bg px-5 py-[0.65rem] font-semibold text-white hover:bg-brand-bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-wait disabled:opacity-70"
+              >
+                Save changes
+              </button>
+            </div>
+          </div>
+          <noscript>
+            <p class="m-0 text-[0.8rem] text-subtle">Editing requires JavaScript.</p>
+          </noscript>
+        </form>
+      </section>
+    </main>
+
+    <script>
+      import {
+        draftAfterSave,
+        parseEditablePage,
+        shouldOfferReload,
+        slugAfterLoadFailure,
+        type EditablePage,
+        type PageDraft,
+      } from '../client/edit-helpers';
+      import { createMarkdownEditor } from '../client/editor';
+      import { getErrorMessage, validateDraft } from '../client/forms';
+
+      const loadForm = document.querySelector<HTMLFormElement>('#load-form');
+      const slugInput = document.querySelector<HTMLInputElement>('#slug');
+      const codeInput = document.querySelector<HTMLInputElement>('#code');
+      const loadButton = document.querySelector<HTMLButtonElement>('#load-button');
+      const loadError = document.querySelector<HTMLParagraphElement>('#load-error');
+      const pageStatus = document.querySelector<HTMLParagraphElement>('#page-status');
+      const editorSection = document.querySelector<HTMLElement>('#editor-section');
+      const pageMeta = document.querySelector<HTMLParagraphElement>('#page-meta');
+      const editorForm = document.querySelector<HTMLFormElement>('#editor-form');
+      const titleInput = document.querySelector<HTMLInputElement>('#title');
+      const markdownLabel = document.querySelector<HTMLElement>('#markdown-label');
+      const markdownContainer = document.querySelector<HTMLElement>('#markdown-editor');
+      const editError = document.querySelector<HTMLParagraphElement>('#edit-error');
+      const publicLink = document.querySelector<HTMLAnchorElement>('#public-link');
+      const reloadButton = document.querySelector<HTMLButtonElement>('#reload-button');
+      const deleteButton = document.querySelector<HTMLButtonElement>('#delete-button');
+      const saveButton = document.querySelector<HTMLButtonElement>('#save-button');
+
+      if (
+        !loadForm ||
+        !slugInput ||
+        !codeInput ||
+        !loadButton ||
+        !loadError ||
+        !pageStatus ||
+        !editorSection ||
+        !pageMeta ||
+        !editorForm ||
+        !titleInput ||
+        !markdownLabel ||
+        !markdownContainer ||
+        !editError ||
+        !publicLink ||
+        !reloadButton ||
+        !deleteButton ||
+        !saveButton
+      ) {
+        throw new Error('Edit page is missing elements');
+      }
+
+      const editor = createMarkdownEditor(markdownContainer, {
+        ariaLabelledBy: 'markdown-label',
+        ariaDescribedBy: 'edit-error',
+        placeholder: 'Start writing…',
+        required: true,
+        onChange: () => editor.setInvalid(false),
+      });
+
+      markdownLabel.addEventListener('click', () => {
+        editor.focus();
+      });
+
+      let currentPage: EditablePage | null = null;
+      let requestBusy = false;
+
+      function setError(element: HTMLParagraphElement, message: string) {
+        element.textContent = message;
+        element.hidden = false;
+      }
+
+      function clearError(element: HTMLParagraphElement) {
+        element.textContent = '';
+        element.hidden = true;
+      }
+
+      function formatTimestamp(value: string): string {
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+      }
+
+      function updateUrl(slug: string | null) {
+        const url = new URL(window.location.href);
+        if (slug) {
+          url.searchParams.set('slug', slug);
+        } else {
+          url.searchParams.delete('slug');
+        }
+        history.replaceState(null, '', `${url.pathname}${url.search}`);
+      }
+
+      function setPageFields(page: EditablePage, draft?: PageDraft) {
+        currentPage = page;
+        const fields = draft ?? { title: page.title, markdown: page.markdown, slug: page.slug };
+        slugInput!.value = fields.slug;
+        titleInput!.value = fields.title;
+        // Loads reset undo history; saves preserve edits made while the request was in flight.
+        if (draft === undefined || editor.getValue() !== fields.markdown) {
+          editor.setValue(fields.markdown);
+        }
+        pageMeta!.textContent = `Version ${page.version} · Updated ${formatTimestamp(page.updatedAt)}`;
+        publicLink!.href = `/p/${encodeURIComponent(page.slug)}`;
+        publicLink!.textContent = `/p/${page.slug}`;
+        editorSection!.hidden = false;
+      }
+
+      function restoreLoadedSlugAfterFailure() {
+        slugInput!.value = slugAfterLoadFailure(currentPage?.slug ?? null, slugInput!.value);
+      }
+
+      function loadErrorMessage(slug: string, message: string) {
+        return currentPage ? `Could not load "${slug}": ${message}` : message;
+      }
+
+      function setControlsDisabled(disabled: boolean) {
+        loadButton!.disabled = disabled;
+        slugInput!.disabled = disabled;
+        codeInput!.disabled = disabled;
+        saveButton!.disabled = disabled;
+        deleteButton!.disabled = disabled;
+        reloadButton!.disabled = disabled;
+      }
+
+      function setLoadBusy(busy: boolean) {
+        setControlsDisabled(busy);
+        loadButton!.textContent = busy ? 'Loading…' : 'Load page';
+      }
+
+      function setEditorBusy(busy: boolean) {
+        setControlsDisabled(busy);
+      }
+
+      async function loadPage(targetSlug: string) {
+        if (requestBusy) {
+          return;
+        }
+        const slug = targetSlug.trim();
+        clearError(loadError!);
+        clearError(editError!);
+        reloadButton!.hidden = true;
+
+        if (!slug) {
+          restoreLoadedSlugAfterFailure();
+          slugInput!.setAttribute('aria-invalid', 'true');
+          setError(loadError!, 'Enter the page slug.');
+          slugInput!.focus();
+          return;
+        }
+
+        requestBusy = true;
+        setLoadBusy(true);
+        try {
+          const response = await fetch(`/api/pages/${encodeURIComponent(slug)}`);
+          const payload: unknown = await response.json().catch(() => null);
+          if (!response.ok) {
+            restoreLoadedSlugAfterFailure();
+            setError(
+              loadError!,
+              loadErrorMessage(
+                slug,
+                getErrorMessage(payload, 'Could not load the page. Try again.'),
+              ),
+            );
+            return;
+          }
+
+          const page = parseEditablePage(payload);
+          if (!page) {
+            restoreLoadedSlugAfterFailure();
+            setError(
+              loadError!,
+              loadErrorMessage(slug, 'Got an unexpected response from inkdrop. Try again.'),
+            );
+            return;
+          }
+
+          setPageFields(page);
+          updateUrl(page.slug);
+          pageStatus!.textContent = `Loaded version ${page.version}.`;
+          titleInput!.focus();
+        } catch {
+          restoreLoadedSlugAfterFailure();
+          setError(
+            loadError!,
+            loadErrorMessage(slug, 'Could not reach inkdrop. Check your connection and try again.'),
+          );
+        } finally {
+          requestBusy = false;
+          setLoadBusy(false);
+        }
+      }
+
+      loadForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        slugInput.removeAttribute('aria-invalid');
+        void loadPage(slugInput.value);
+      });
+
+      slugInput.addEventListener('input', () => {
+        slugInput.removeAttribute('aria-invalid');
+      });
+
+      codeInput.addEventListener('input', () => {
+        codeInput.removeAttribute('aria-invalid');
+      });
+
+      titleInput.addEventListener('input', () => {
+        titleInput.removeAttribute('aria-invalid');
+      });
+
+      editorForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (requestBusy) {
+          return;
+        }
+        clearError(editError!);
+        reloadButton!.hidden = true;
+
+        if (!currentPage) {
+          return;
+        }
+
+        const code = codeInput.value.trim();
+        if (!code) {
+          codeInput.setAttribute('aria-invalid', 'true');
+          setError(editError!, 'Enter the edit or modify code.');
+          codeInput.focus();
+          return;
+        }
+
+        const title = titleInput.value;
+        const markdown = editor.getValue();
+        const validationError = validateDraft(title, markdown);
+        if (validationError) {
+          setError(editError!, validationError.message);
+          if (validationError.field === 'title') {
+            titleInput.setAttribute('aria-invalid', 'true');
+            titleInput.focus();
+          } else {
+            editor.setInvalid(true);
+            editor.focus();
+          }
+          return;
+        }
+
+        const targetSlug = slugInput.value.trim();
+        if (!targetSlug) {
+          slugInput.setAttribute('aria-invalid', 'true');
+          setError(editError!, 'Enter the page slug.');
+          slugInput.focus();
+          return;
+        }
+
+        const previousPage = currentPage;
+        const submitted: PageDraft = { title, markdown, slug: targetSlug };
+        requestBusy = true;
+        setEditorBusy(true);
+        saveButton.textContent = 'Saving…';
+        try {
+          const response = await fetch(`/api/pages/${encodeURIComponent(previousPage.slug)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              code,
+              expectedVersion: previousPage.version,
+              title,
+              markdown,
+              slug: targetSlug,
+            }),
+          });
+          const payload: unknown = await response.json().catch(() => null);
+          if (!response.ok) {
+            const message = getErrorMessage(payload, 'Could not save changes. Try again.');
+            setError(
+              editError!,
+              response.status === 404
+                ? 'Page not found. It may have moved to a new slug or been deleted.'
+                : message,
+            );
+            if (shouldOfferReload(response.status, message)) {
+              reloadButton.hidden = false;
+            }
+            return;
+          }
+
+          const updated = parseEditablePage(payload);
+          if (!updated) {
+            setError(editError!, 'Got an unexpected response from inkdrop. Try again.');
+            return;
+          }
+
+          const currentDraft: PageDraft = {
+            title: titleInput.value,
+            markdown: editor.getValue(),
+            slug: slugInput.value.trim(),
+          };
+          setPageFields(updated, draftAfterSave(currentDraft, submitted, updated));
+          updateUrl(updated.slug);
+          pageStatus!.textContent = `Saved version ${updated.version}.`;
+          pageStatus!.focus();
+        } catch {
+          setError(editError!, 'Could not reach inkdrop. Check your connection and try again.');
+        } finally {
+          requestBusy = false;
+          setEditorBusy(false);
+          saveButton.textContent = 'Save changes';
+        }
+      });
+
+      deleteButton.addEventListener('click', async () => {
+        if (requestBusy) {
+          return;
+        }
+        clearError(editError!);
+        reloadButton!.hidden = true;
+        if (!currentPage) {
+          return;
+        }
+
+        const code = codeInput.value.trim();
+        if (!code) {
+          codeInput.setAttribute('aria-invalid', 'true');
+          setError(editError!, 'Enter the edit code to delete the page.');
+          codeInput.focus();
+          return;
+        }
+
+        if (!window.confirm('Delete this page? This cannot be undone.')) {
+          return;
+        }
+
+        const previousPage = currentPage;
+        requestBusy = true;
+        setEditorBusy(true);
+        deleteButton.textContent = 'Deleting…';
+        try {
+          const response = await fetch(`/api/pages/${encodeURIComponent(previousPage.slug)}`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code, expectedVersion: previousPage.version }),
+          });
+          if (!response.ok) {
+            const payload: unknown = await response.json().catch(() => null);
+            const message = getErrorMessage(payload, 'Could not delete the page. Try again.');
+            setError(
+              editError!,
+              response.status === 404
+                ? 'Page not found. It may have moved to a new slug or been deleted.'
+                : message,
+            );
+            if (shouldOfferReload(response.status, message)) {
+              reloadButton.hidden = false;
+            }
+            return;
+          }
+
+          currentPage = null;
+          editorSection.hidden = true;
+          editor.setValue('');
+          titleInput.value = '';
+          slugInput.value = '';
+          updateUrl(null);
+          pageStatus!.textContent = 'Page deleted.';
+          pageStatus!.focus();
+        } catch {
+          setError(editError!, 'Could not reach inkdrop. Check your connection and try again.');
+        } finally {
+          requestBusy = false;
+          setEditorBusy(false);
+          deleteButton.textContent = 'Delete';
+        }
+      });
+
+      reloadButton.addEventListener('click', () => {
+        if (currentPage) {
+          void loadPage(currentPage.slug);
+        }
+      });
+
+      const initialSlug = new URLSearchParams(window.location.search).get('slug')?.trim();
+      if (initialSlug) {
+        slugInput.value = initialSlug;
+        void loadPage(initialSlug);
+      } else {
+        slugInput.focus();
+      }
+    </script>
+  </body>
+</html>

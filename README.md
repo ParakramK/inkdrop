@@ -27,13 +27,15 @@ both the API listener and the dev proxy.
 
 Local development stores pages in SQLite at `data/inkdrop.db` (override with `DATABASE_PATH`).
 
-The Astro UI is styled with Tailwind CSS v4 through `@tailwindcss/vite`. Theme tokens for the
-landing page live in `src/styles/global.css`; use Tailwind utility classes in Astro markup. The
-standalone public page template keeps its own inline styles.
+The Astro UI is styled with Tailwind CSS v4 through `@tailwindcss/vite`. Theme tokens live in
+`src/styles/global.css`; use Tailwind utility classes in Astro markup. The standalone public page
+template keeps its own inline styles. The Markdown editor uses CodeMirror 6 with Markdown syntax
+highlighting and follows the same light/dark tokens.
 
 ## Publishing
 
-Open the web UI, write Markdown, and select **Publish** to get a public link at `/p/:slug`.
+Open the web UI, write Markdown in the editor, and select **Publish** to get a public link at
+`/p/:slug`.
 
 Pages can also be published through the API:
 
@@ -61,6 +63,11 @@ client socket. Buckets reset on restart and proxies share the socket address, so
 proxied deployments should also apply edge rate limiting.
 
 ## Editing, deleting, and custom slugs
+
+Open `/edit` (also linked from the home page) to load a published page by slug, then edit its
+title, Markdown, or slug and save with either the edit or modify code. After a concurrent-edit
+conflict, **Reload latest** fetches the current version before you retry; if the page was renamed or
+deleted, load it by its current slug or check its link. Deletion requires the edit code.
 
 `PATCH /api/pages/:slug` updates any of `title`, `markdown`, and `slug`. `DELETE /api/pages/:slug`
 deletes the page and frees its slug. Both require a JSON body containing `code` and the page's
@@ -192,6 +199,7 @@ inkdrop/
 ├── astro.config.ts       Astro config, /api and /p dev proxy
 ├── migrations/           Cloudflare D1 SQL migrations
 ├── src/
+│   ├── client/           CodeMirror editor and client form helpers
 │   ├── pages/            Astro pages
 │   ├── shared/           Shared limits
 │   ├── styles/           Global styles

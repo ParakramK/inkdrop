@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +19,8 @@ beforeAll(async () => {
   clientDir = await mkdtemp(join(tmpdir(), 'inkdrop-client-'));
   await writeFile(join(clientDir, 'index.html'), '<!doctype html><h1>inkdrop fixture</h1>');
   await writeFile(join(clientDir, 'app.js'), 'console.log("inkdrop");');
+  await mkdir(join(clientDir, 'edit'));
+  await writeFile(join(clientDir, 'edit/index.html'), '<!doctype html><h1>edit fixture</h1>');
   db = openDatabase(':memory:');
   pages = createSqlitePageStore(db);
   app = createApp({
@@ -1486,6 +1488,16 @@ describe('static client serving', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toContain('text/html');
     expect(await response.text()).toContain('inkdrop fixture');
+  });
+
+  it('serves the edit page with or without a trailing slash', async () => {
+    for (const path of ['/edit', '/edit/']) {
+      const response = await app.request(path);
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain('text/html');
+      expect(await response.text()).toContain('edit fixture');
+    }
   });
 
   it('returns 404 for missing files instead of the page shell', async () => {

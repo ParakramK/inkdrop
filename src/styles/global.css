@@ -17,6 +17,13 @@
   --brand-bg: #4d4dc7;
   --brand-bg-hover: #4242b2;
   --error: #a23232;
+  --editor-active-line: rgb(91 91 214 / 5%);
+  --editor-selection: rgb(91 91 214 / 16%);
+  --syntax-heading: #3d3db8;
+  --syntax-link: #2f64b0;
+  --syntax-code: #8a4b1f;
+  --syntax-quote: #5d6475;
+  --syntax-meta: #6a7181;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -35,6 +42,13 @@
     --brand-bg: #5b5bd6;
     --brand-bg-hover: #6d6de0;
     --error: #ff9f9f;
+    --editor-active-line: rgb(165 167 255 / 8%);
+    --editor-selection: rgb(165 167 255 / 24%);
+    --syntax-heading: #a5a7ff;
+    --syntax-link: #8ab4f8;
+    --syntax-code: #f0b37e;
+    --syntax-quote: #9da3b4;
+    --syntax-meta: #9da3b4;
   }
 }
 
